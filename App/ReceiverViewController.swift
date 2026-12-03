@@ -530,6 +530,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         static let offsetY = "dashOverlayOffsetY"
     }
     private var dashboardSpeed: Double = 0
+    private var previousDashboardImage: CGImage?
     private static let dashboardClockFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
