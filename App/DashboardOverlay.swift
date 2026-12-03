@@ -50,8 +50,6 @@ enum DashboardOverlayRenderer {
     /// 中间镂空窗口。
     static let window = CGRect(x: 278, y: 95, width: 291, height: 290)
     static let feather: CGFloat = 34
-    /// 音乐条：顶部正中间。
-    static let musicBar = CGRect(x: 244, y: 6, width: 360, height: 44)
     /// BMS 条：底部通栏（放大）。
     static let bmsBar = CGRect(x: 16, y: 408, width: 816, height: 60)
 
@@ -83,9 +81,8 @@ enum DashboardOverlayRenderer {
                                        end: CGPoint(x: designWidth / 2, y: designHeight - 80), options: [])
         }
 
-        // 2) 顶部音乐条 + 左右角信息（BMS 走 CarWithin 自带卡片，不在这里画）
+        // 2) 左右角信息（BMS 走 CarWithin 自带卡片，不在这里画）
         drawTopCorners(context, t: t)
-        drawMusicBar(context, t: t)
 
         // 3) 车速表（完整绘制，后面用蒙版统一抠窗口）
         drawSpeedDial(context, t: t)
@@ -135,7 +132,7 @@ enum DashboardOverlayRenderer {
 
             guard let maskCG = maskCtx.makeImage() else { return image }
 
-            // 保护层：透明底 + 白色车速表圆 + 白色音乐条（模糊之后叠加，保证不被削）
+            // 保护层：透明底 + 白色车速表圆（模糊之后叠加，保证不被削）
             let protectCtx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
                                        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
@@ -147,11 +144,6 @@ enum DashboardOverlayRenderer {
                                       width: (dialRadius + 12) * 2 * s,
                                       height: (dialRadius + 12) * 2 * s)
                 pc.fillEllipse(in: dialRect)
-                let musicRect = CGRect(x: (musicBar.minX - 6) * s,
-                                       y: (designHeight - musicBar.maxY - 6) * s,
-                                       width: (musicBar.width + 12) * s,
-                                       height: (musicBar.height + 12) * s)
-                pc.fill(musicRect)
                 if let pcg = pc.makeImage() { protectCI = CIImage(cgImage: pcg) }
             }
 
@@ -202,6 +194,11 @@ enum DashboardOverlayRenderer {
         let arcRadius = radius - 16
         let boost = CGFloat(min(max(t.boost, 0), 1))
 
+        // 外圈加速度环：从当前速度位置往回延伸，长度、颜色都和加速度同步
+        if boost > 0.02, value > 0.01 {
+            drawAccelRing(ctx, center: center, radius: radius + 6, value: value, boost: boost)
+        }
+
         // 速度弧底
         ctx.setLineCap(.round)
         ctx.setLineWidth(8 + 3 * boost)
@@ -225,6 +222,18 @@ enum DashboardOverlayRenderer {
                                        end: flipPoint(CGPoint(x: center.x + radius, y: center.y - radius)),
                                        options: [])
             }
+            ctx.restoreGState()
+        }
+
+        // 加速染色：整段弧从青蓝往品红过渡，和外面那圈同步
+        if boost > 0.02, value > 0.01 {
+            ctx.saveGState()
+            ctx.setLineCap(.round)
+            ctx.setLineWidth(8 + 3 * boost)
+            ctx.setStrokeColor(cgba(0.62, 0.30, 1.0, 0.34 * boost))
+            ctx.addPath(arcPath(center: center, radius: arcRadius,
+                                from: dialAngle(0), to: dialAngle(value)))
+            ctx.strokePath()
             ctx.restoreGState()
         }
 
@@ -281,12 +290,12 @@ enum DashboardOverlayRenderer {
         ctx.setFillColor(cgba(1, 1, 1, 0.96))
         ctx.fillEllipse(in: flip(CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)))
 
-        // 中心读数：机械滚轮式，速度连续变化时数字平滑滚动而不是整数跳变
-        // 加速时数字极轻微偏品红（4%），是状态提示而不是特效
-        drawOdometerSpeed(ctx, value: t.speed,
-                          at: CGPoint(x: center.x, y: center.y - 52),
-                          size: 62,
-                          color: cgba(1 - 0.05 * boost, 1 - 0.09 * boost, 1, 1))
+        // 中心读数：原地换数字，不带上下滚动
+        // 加速时数字极轻微偏品红（5%），和速度弧、外圈同色系
+        drawSpeedNumber(ctx, value: t.speed,
+                        at: CGPoint(x: center.x, y: center.y - 52),
+                        size: 62,
+                        color: cgba(1 - 0.05 * boost, 1 - 0.09 * boost, 1, 1))
         drawText(ctx, "km/h", at: CGPoint(x: center.x, y: center.y + 13),
                  size: 11, weight: .regular, color: cgba(1, 1, 1, 0.40), anchor: .center)
 
@@ -405,6 +414,37 @@ enum DashboardOverlayRenderer {
         ctx.restoreGState()
     }
 
+    // MARK: - 外圈加速度环
+
+    /// 外圈加速度环：从当前速度位置往回延伸，长度和颜色都跟加速度同步。
+    /// 匀速时不存在；加速时出现一段「品红 → 青」的渐变，和速度弧同色系。
+    private static func drawAccelRing(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
+                                      value: CGFloat, boost: CGFloat) {
+        let head = dialAngle(value)
+        let tail = max(dialAngle(0), head - 0.85 * boost)
+        guard head > tail + 0.01 else { return }
+        let segments = 16
+
+        ctx.saveGState()
+        ctx.setLineCap(.butt)
+        ctx.setLineWidth(3.6)
+        for i in 0..<segments {
+            let k0 = CGFloat(i) / CGFloat(segments)
+            let k1 = CGFloat(i + 1) / CGFloat(segments)
+            let a0 = head - (head - tail) * k0
+            let a1 = head - (head - tail) * k1
+            // k=0 头部（品红）→ k=1 尾梢（青）
+            let r = 0.70 + (0.20 - 0.70) * k0
+            let g = 0.30 + (0.92 - 0.30) * k0
+            let b = 1.00 + (0.86 - 1.00) * k0
+            let alpha = (0.85 - 0.60 * k0) * boost
+            ctx.setStrokeColor(cgba(r, g, b, alpha))
+            ctx.addPath(arcPath(center: center, radius: radius, from: a1, to: a0))
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+    }
+
     /// 加速彗尾：沿速度弧从当前进度往回衰减约 45°，越往尾越细越暗。
     /// 尾巴本身就是「加速度」的读数，不需要额外画圈。
     private static func drawArcComet(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
@@ -501,7 +541,7 @@ enum DashboardOverlayRenderer {
         ctx.restoreGState()
     }
 
-    // MARK: - 速度数字（滚轮）
+    // MARK: - 速度数字
 
     /// 仪表数字字体：DIN Alternate，等宽、机械感强；取不到时回退 Helvetica。
     private static func instrumentFont(_ size: CGFloat) -> CTFont {
@@ -512,80 +552,42 @@ enum DashboardOverlayRenderer {
         return font
     }
 
-    private static func measure(_ string: String, font: CTFont) -> CGFloat {
-        let attrs: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(kCTFontAttributeName as String): font
-        ]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attrs))
-        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-    }
-
-    /// 机械滚轮式速度：数值连续变化时每一位平滑滚动，而不是整数跳变。
-    /// 每位数码被裁在自己的单元格里，上下两颗数字按小数部分错位，滚过即进位。
-    private static func drawOdometerSpeed(_ ctx: CGContext, value: Double,
-                                          at point: CGPoint, size: CGFloat, color: CGColor) {
+    /// 居中显示整数车速，数字原地替换。
+    private static func drawSpeedNumber(_ ctx: CGContext, value: Double,
+                                        at point: CGPoint, size: CGFloat, color: CGColor) {
         let font = instrumentFont(size)
-        let cellW = measure("0", font: font)
-        let cellH = size * 1.14
         let v = min(max(value.isFinite ? value : 0, 0), 999)
-        let digits = max(1, String(Int(v)).count)
-        var left = point.x - cellW * CGFloat(digits) / 2
-
-        ctx.saveGState()
-        for k in stride(from: digits - 1, through: 0, by: -1) {
-            let place = pow(10.0, Double(k))
-            let raw = (v / place).truncatingRemainder(dividingBy: 10)
-            let base = Int(floor(raw))
-            let frac = CGFloat(raw - Double(base))
-            let cell = CGRect(x: left, y: point.y - 2, width: cellW, height: cellH)
-
-            ctx.saveGState()
-            ctx.clip(to: flip(cell))
-            drawDigit(ctx, base % 10, centerX: cell.midX, topY: cell.minY - frac * cellH,
-                      font: font, color: color)
-            if frac > 0.002 {
-                drawDigit(ctx, (base + 1) % 10, centerX: cell.midX,
-                          topY: cell.minY + (1 - frac) * cellH, font: font, color: color)
-            }
-            ctx.restoreGState()
-            left += cellW
-        }
-        ctx.restoreGState()
-    }
-
-    private static func drawDigit(_ ctx: CGContext, _ digit: Int, centerX: CGFloat, topY: CGFloat,
-                                  font: CTFont, color: CGColor) {
+        let text = String(format: "%.0f", v)
         let attrs: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): color
         ]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(digit)", attributes: attrs))
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        ctx.saveGState()
         ctx.textMatrix = .identity
-        ctx.textPosition = CGPoint(x: centerX - width / 2,
-                                   y: designHeight - topY - CTFontGetAscent(font))
+        ctx.textPosition = CGPoint(x: point.x - width / 2,
+                                   y: designHeight - point.y - CTFontGetAscent(font))
         CTLineDraw(line, ctx)
+        ctx.restoreGState()
     }
 
     // MARK: - 顶部左右角
 
     private static func drawTopCorners(_ ctx: CGContext, t: DashboardTelemetry) {
-        drawText(ctx, t.clock.isEmpty ? "--:--" : t.clock,
-                 at: CGPoint(x: 20, y: 10),
-                 size: 26, weight: .bold, color: cgba(1, 1, 1, 0.95), anchor: .left)
         if t.totalOdo > 0 {
             drawText(ctx, String(format: "总 %.1f km", t.totalOdo),
-                     at: CGPoint(x: 20, y: 42),
+                     at: CGPoint(x: 20, y: 14),
                      size: 11, weight: .medium, color: cgba(1, 1, 1, 0.55), anchor: .left)
         } else {
             drawText(ctx, String(format: "%.1fkm", t.odo),
-                     at: CGPoint(x: 20, y: 42),
+                     at: CGPoint(x: 20, y: 14),
                      size: 10, weight: .medium, color: cgba(1, 1, 1, 0.4), anchor: .left)
         }
         if !t.gpsStatus.isEmpty {
             let gpsColor = t.gpsStatus.contains("无信号") || t.gpsStatus.contains("未授权") || t.gpsStatus.contains("不可用")
                 ? cgba(1.0, 0.62, 0.24, 0.9) : cgba(0.24, 0.88, 0.54, 0.9)
-            drawText(ctx, t.gpsStatus, at: CGPoint(x: 20, y: 56),
+            drawText(ctx, t.gpsStatus, at: CGPoint(x: 20, y: 34),
                      size: 10, weight: .medium, color: gpsColor, anchor: .left)
         }
 
@@ -599,50 +601,7 @@ enum DashboardOverlayRenderer {
                  color: cgba(1, 1, 1, 0.35), anchor: .right)
     }
 
-    // MARK: - 顶部音乐条
-
-    private static func drawMusicBar(_ ctx: CGContext, t: DashboardTelemetry) {
-        let bar = musicBar
-        fillPanel(ctx, bar, radius: 14)
-
-        // 音符方块
-        let art = CGRect(x: bar.minX + 8, y: bar.minY + 8, width: 28, height: 28)
-        let colors = [cgba(0.32, 0.28, 0.72, 1), cgba(0.78, 0.32, 0.52, 1)] as CFArray
-        ctx.saveGState()
-        ctx.addPath(CGPath(roundedRect: flip(art), cornerWidth: 8, cornerHeight: 8, transform: nil))
-        ctx.clip()
-        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
-            ctx.drawLinearGradient(g, start: flipPoint(CGPoint(x: art.minX, y: art.minY)),
-                                   end: flipPoint(CGPoint(x: art.maxX, y: art.maxY)), options: [])
-        }
-        ctx.restoreGState()
-        drawText(ctx, "♪", at: CGPoint(x: art.midX, y: art.midY - 8),
-                 size: 15, weight: .bold, color: cgba(1, 1, 1, 0.92), anchor: .center)
-
-        drawText(ctx, "未在播放", at: CGPoint(x: art.maxX + 10, y: bar.minY + 7),
-                 size: 13, weight: .semibold, color: cgba(1, 1, 1, 0.88), anchor: .left)
-        drawText(ctx, "打开音乐 App 后显示", at: CGPoint(x: art.maxX + 10, y: bar.minY + 25),
-                 size: 9, weight: .regular, color: cgba(1, 1, 1, 0.32), anchor: .left)
-
-        // 右侧进度
-        let track = CGRect(x: bar.maxX - 96, y: bar.midY - 1.5, width: 64, height: 3)
-        ctx.setFillColor(cgba(1, 1, 1, 0.12))
-        ctx.fill(flip(track))
-        drawText(ctx, "0:00", at: CGPoint(x: bar.maxX - 20, y: bar.midY - 5),
-                 size: 9, weight: .regular, color: cgba(1, 1, 1, 0.35), anchor: .right)
-    }
-
     // MARK: - 工具
-
-    private static func fillPanel(_ ctx: CGContext, _ rect: CGRect, radius: CGFloat) {
-        ctx.setFillColor(cgba(0.075, 0.088, 0.115, 1))
-        ctx.addPath(CGPath(roundedRect: flip(rect), cornerWidth: radius, cornerHeight: radius, transform: nil))
-        ctx.fillPath()
-        ctx.setStrokeColor(cgba(1, 1, 1, 0.06))
-        ctx.setLineWidth(1)
-        ctx.addPath(CGPath(roundedRect: flip(rect), cornerWidth: radius, cornerHeight: radius, transform: nil))
-        ctx.strokePath()
-    }
 
     private static func flip(_ rect: CGRect) -> CGRect {
         CGRect(x: rect.minX, y: designHeight - rect.maxY, width: rect.width, height: rect.height)
