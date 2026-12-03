@@ -53,7 +53,8 @@ public struct ANTBMSCardConfiguration: Equatable, Sendable {
         case small, medium, large
         public var title: String { ["小", "中", "大"][rawValue] }
         /// Both compositors use this fraction of their video width.
-        public var widthFraction: Double { [0.36, 0.46, 0.58][rawValue] }
+        /// 相对视频宽的占比：中号 0.269 在 848 宽输出上正好 228pt，与右上留白区同宽。
+        public var widthFraction: Double { [0.20, 0.269, 0.34][rawValue] }
     }
 
     /// Keep the two original right-side values so existing preferences migrate.
@@ -123,8 +124,10 @@ public struct ANTBMSCardConfiguration: Equatable, Sendable {
                         (bounds.height - 2 * margin) / imageSize.height,
                         (bounds.width - 2 * margin) / imageSize.width)
         let width = imageSize.width * scale, height = imageSize.height * scale
+        // 顶部位置避开仪表原生状态栏（九号五寸约 48pt）
+        let topInset: CGFloat = anchor.y == 0 ? min(bounds.height * 0.10, 60) : 0
         return CGRect(x: bounds.minX + margin + (bounds.width - 2 * margin - width) * CGFloat(anchor.x),
-                      y: bounds.minY + margin + (bounds.height - 2 * margin - height) * CGFloat(anchor.y),
+                      y: bounds.minY + topInset + margin + (bounds.height - 2 * margin - height) * CGFloat(anchor.y),
                       width: width, height: height)
     }
     public mutating func snap(to position: Position) { self.position = position; customAnchor = nil }
