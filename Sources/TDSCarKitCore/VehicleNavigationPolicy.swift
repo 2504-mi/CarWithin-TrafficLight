@@ -16,6 +16,12 @@ enum VehicleNavigationPolicy {
             return authenticated && wantsNavigation && frame.payload == Data([1])
         case (0x23, 0x71, 0xff):
             return authenticated && !wantsNavigation && frame.payload.isEmpty
+        // 只读遥测寄存器（DIS 0x01）：速度 0x26 / 电量 0xB5 / 电压 0x33 / 本次里程 0xB9 / 本次时长 0xBA。
+        // 必须已完成认证，且只允许发起 2~8 字节的读取，不触碰任何控制寄存器。
+        case (0x01, 0x01, 0x26), (0x01, 0x01, 0xb5), (0x01, 0x01, 0x33),
+             (0x01, 0x01, 0xb9), (0x01, 0x01, 0xba):
+            guard authenticated, frame.payload.count == 1 else { return false }
+            return (2...8).contains(Int(frame.payload[frame.payload.startIndex]))
         default:
             return false
         }

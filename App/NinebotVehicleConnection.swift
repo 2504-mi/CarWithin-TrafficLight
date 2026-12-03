@@ -111,6 +111,32 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private var endingAfterStopWrite = false
     private var stopWriteSubmitted = false
 
+    /// 车辆只读遥测（认证后轮询 DIS 0x01 的寄存器）。连不上或读不到时保持 nil，调用方回退 GPS。
+    struct VehicleTelemetry: Equatable {
+        var speedKmh: Double?
+        var batteryPercent: Int?
+        var packVoltage: Double?
+        var tripKm: Double?
+        var tripSeconds: Int?
+        var updatedAt: Date?
+    }
+
+    private(set) var telemetry = VehicleTelemetry()
+    /// 每收到一帧有效遥测回调一次（主线程）。
+    var onTelemetry: ((VehicleTelemetry) -> Void)?
+
+    private var telemetryTimer: DispatchSourceTimer?
+    private var telemetryPending: UInt8?
+    private var telemetryPendingSince = Date.distantPast
+    private var telemetryMisses = 0
+    private var telemetryTick = 0
+    private var telemetryEnabled = true
+    private static let speedRegister: UInt8 = 0x26
+    private static let batteryRegister: UInt8 = 0xb5
+    private static let voltageRegister: UInt8 = 0x33
+    private static let tripKmRegister: UInt8 = 0xb9
+    private static let tripSecondsRegister: UInt8 = 0xba
+
     init(defaults: UserDefaults = .standard, profileSuffix: String = "") {
         self.defaults = defaults
         self.profileSuffix = profileSuffix
@@ -446,10 +472,14 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     private func handle(_ frame: VehicleBLEFrame) {
-        let dataDetail = frame.command == 0x71 && !frame.payload.isEmpty
-            ? " data=" + frame.payload.map { String(format: "%02X", Int($0)) }.joined()
-            : ""
-        logBLE("RX src=0x\(String(format: "%02X", Int(frame.src))) dst=0x\(String(format: "%02X", Int(frame.dst))) cmd=0x\(String(format: "%02X", Int(frame.command))) idx=0x\(String(format: "%02X", Int(frame.index))) len=\(frame.payload.count)\(dataDetail) phase=\(phase.rawValue)")
+        // 只读遥测每 250ms 一帧，不写日志也不刷 UI，否则会把真正的会话日志冲掉。
+        let isTelemetry = frame.command == 0x01 && frame.src == 0x01
+        if !isTelemetry {
+            let dataDetail = frame.command == 0x71 && !frame.payload.isEmpty
+                ? " data=" + frame.payload.map { String(format: "%02X", Int($0)) }.joined()
+                : ""
+            logBLE("RX src=0x\(String(format: "%02X", Int(frame.src))) dst=0x\(String(format: "%02X", Int(frame.dst))) cmd=0x\(String(format: "%02X", Int(frame.command))) idx=0x\(String(format: "%02X", Int(frame.index))) len=\(frame.payload.count)\(dataDetail) phase=\(phase.rawValue)")
+        }
         guard frame.dst == 0x3e, !disconnecting else { return }
         if frame.src == 0x23, frame.command == 0x71 {
             if frame.index == 0xff, frame.payload == Data([0]), authenticated, purpose == .projection {
@@ -471,6 +501,11 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
                 // arrive here, so it must never clear a still-queued STOP or be
                 // described as a confirmed stop. STOP uses a bounded flush below.
             }
+            return
+        }
+        // 只读遥测回包（src 0x01）在业务分支之前处理，避免被下面的导航分支丢弃。
+        if frame.command == 0x01 {
+            handleTelemetryFrame(frame)
             return
         }
         guard frame.src == 0x04 else { return }
@@ -543,6 +578,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
                     authenticationAttempts = VehicleAuthenticationAttempts()
                     candidateKeys.removeAll()
                     logBLE("0x5D 认证成功！purpose=\(purpose == .pairing ? "pairing" : "projection")")
+                    if purpose == .projection { startTelemetryPolling() }
                     if purpose == .pairing {
                         updateGarage {
                             $0.save(selection)
@@ -561,6 +597,104 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         } catch { fail(CWL("认证处理失败：{1}", [error.localizedDescription]), retryable: false) }
     }
 
+    // MARK: - 只读遥测
+
+    /// 认证成功后开始轮询只读寄存器。
+    /// 车速 250ms 一次（约 4Hz），电量/电压/本次里程低频穿插，总 BLE 流量远低于投屏。
+    private func startTelemetryPolling() {
+        guard telemetryTimer == nil else { return }
+        telemetryEnabled = true
+        telemetryMisses = 0
+        telemetryTick = 0
+        telemetryPending = nil
+        let source = DispatchSource.makeTimerSource(queue: .main)
+        source.schedule(deadline: .now() + 0.2, repeating: .milliseconds(250), leeway: .milliseconds(30))
+        source.setEventHandler { [weak self] in self?.pollTelemetry() }
+        source.resume()
+        telemetryTimer = source
+        logBLE("开始只读遥测轮询：速度 0x01:0x26 · 电量 0xB5 · 电压 0x33")
+    }
+
+    private func stopTelemetryPolling(clear: Bool = true) {
+        telemetryTimer?.cancel()
+        telemetryTimer = nil
+        telemetryPending = nil
+        if clear {
+            telemetry = VehicleTelemetry()
+            onTelemetry?(telemetry)
+        }
+    }
+
+    private func pollTelemetry() {
+        guard telemetryEnabled, authenticated, !disconnecting, wantsSession else {
+            stopTelemetryPolling()
+            return
+        }
+        // 上一帧没回来就继续等；连续超时说明车型不支持这些寄存器，自动停掉回退 GPS。
+        if let pending = telemetryPending {
+            if Date().timeIntervalSince(telemetryPendingSince) < 1.2 { return }
+            telemetryPending = nil
+            telemetryMisses += 1
+            if telemetryMisses >= 6 {
+                telemetryEnabled = false
+                stopTelemetryPolling()
+                logBLE("遥测连续 6 次无回包，本车型不支持只读寄存器，已回退 GPS 测速")
+                return
+            }
+            _ = pending
+        }
+
+        telemetryTick += 1
+        let register: UInt8
+        switch telemetryTick % 24 {
+        case 6: register = Self.batteryRegister
+        case 12: register = Self.voltageRegister
+        case 18: register = Self.tripKmRegister
+        case 23: register = Self.tripSecondsRegister
+        default: register = Self.speedRegister
+        }
+        do {
+            try send(command: 0x01, destination: 0x01, index: register, payload: Data([2]))
+            telemetryPending = register
+            telemetryPendingSince = Date()
+        } catch {
+            telemetryMisses += 1
+        }
+    }
+
+    /// 解析 DIS 0x01 的只读回包：速度 u16×0.1 km/h、电压 u16×0.01 V、里程 u16×0.1 km。
+    private func handleTelemetryFrame(_ frame: VehicleBLEFrame) {
+        guard frame.src == 0x01, frame.command == 0x01, frame.payload.count >= 1 else { return }
+        if telemetryPending == frame.index { telemetryPending = nil }
+        telemetryMisses = 0
+        let bytes = [UInt8](frame.payload)
+        let u16 = bytes.count >= 2 ? Int(bytes[0]) | (Int(bytes[1]) << 8) : Int(bytes[0])
+
+        if frame.index == Self.speedRegister {
+            guard bytes.count >= 2, u16 <= 3000 else { return }
+            telemetry.speedKmh = Double(u16) * 0.1
+        } else if frame.index == Self.batteryRegister {
+            guard bytes[0] <= 100 else { return }
+            telemetry.batteryPercent = Int(bytes[0])
+        } else if frame.index == Self.voltageRegister {
+            guard bytes.count >= 2 else { return }
+            let volts = Double(u16) * 0.01
+            guard (25...115).contains(volts) else { return }
+            telemetry.packVoltage = volts
+        } else if frame.index == Self.tripKmRegister {
+            guard u16 != 0xFFFF else { return }
+            telemetry.tripKm = Double(u16) * 0.1
+        } else if frame.index == Self.tripSecondsRegister {
+            guard u16 != 0xFFFF else { return }
+            telemetry.tripSeconds = u16
+        } else {
+            return
+        }
+
+        telemetry.updatedAt = Date()
+        onTelemetry?(telemetry)
+    }
+
     private func send(command: UInt8, destination: UInt8, index: UInt8 = 0, payload: Data = Data()) throws {
         guard let peripheral, peripheral.state == .connected, writeCharacteristic != nil else {
             throw SessionError.message(CWL("蓝牙发送通道尚未就绪。"))
@@ -573,7 +707,9 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         }
         let plain = try frame.encode()
         let wire = try crypto.encrypt(plain)
-        logBLE("TX dst=0x\(String(format: "%02X", Int(destination))) cmd=0x\(String(format: "%02X", Int(command))) idx=0x\(String(format: "%02X", Int(index))) payloadLen=\(payload.count) wireLen=\(wire.count) canWriteNR=\(peripheral.canSendWriteWithoutResponse)")
+        if command != 0x01 {
+            logBLE("TX dst=0x\(String(format: "%02X", Int(destination))) cmd=0x\(String(format: "%02X", Int(command))) idx=0x\(String(format: "%02X", Int(index))) payloadLen=\(payload.count) wireLen=\(wire.count) canWriteNR=\(peripheral.canSendWriteWithoutResponse)")
+        }
         guard outgoing.count < 16, queuedBytes + wire.count <= 4096 else {
             throw SessionError.message(CWL("蓝牙发送队列拥塞。"))
         }
@@ -835,6 +971,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     private func finishAttempt() {
+        stopTelemetryPolling()
         wantsSession = false
         purpose = nil
         attemptVehicle = nil

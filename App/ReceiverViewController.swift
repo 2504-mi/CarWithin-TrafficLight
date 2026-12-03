@@ -515,6 +515,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var lastPushedSpeed: Double = -1
     private var lastPushedBoost: Double = -1
     private var smoothedAccel: Double = 0
+    /// BLE 轮速的一阶平滑值；-1 表示当前没有可用的车辆遥测。
+    private var bleSpeedSmoothed: Double = -1
     /// 本次骑行最高速（km/h），用于骑行记录。
     private var maxSpeedThisTrip: Double = 0
     /// 累计总里程（km），跨启动持久化。
@@ -2224,11 +2226,12 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         lastPushedSpeed = -1
         lastPushedBoost = -1
         smoothedAccel = 0
+        bleSpeedSmoothed = -1
         lastAnimationTick = Date()
         applyVideoAdjustment()
         // 用 GCD 定时器而不是 Timer：锁屏进后台时 RunLoop 会被挂起，GCD 源仍能触发
         let source = DispatchSource.makeTimerSource(queue: .main)
-        source.schedule(deadline: .now(), repeating: .milliseconds(60), leeway: .milliseconds(12))
+        source.schedule(deadline: .now(), repeating: .milliseconds(50), leeway: .milliseconds(10))
         source.setEventHandler { [weak self] in self?.pushDashboardOverlay() }
         source.resume()
         dashboardTimer = source
@@ -2257,8 +2260,22 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         let dt = max(0.02, min(0.5, now.timeIntervalSince(lastAnimationTick ?? now)))
         lastAnimationTick = now
 
-        // 直接取 50 Hz 惯导融合速度：IMU 积分 + GPS Smith Predictor，延迟约 100 ms
-        let displaySpeed = speedProvider.speedKmh
+        // 车速优先取车辆 BLE 轮速（原厂 4Hz、0.1 km/h 步进），比 GPS 快 300~500 ms；
+        // 没连车 / 遥测 2 秒没更新时自动回退到 GPS+惯导融合。
+        let telemetryFresh: Bool = {
+            guard let vehicle = ninebotVehicle, let updated = vehicle.telemetry.updatedAt else { return false }
+            return now.timeIntervalSince(updated) < 2.0
+        }()
+        let displaySpeed: Double
+        if telemetryFresh, let bleSpeed = ninebotVehicle?.telemetry.speedKmh {
+            if bleSpeedSmoothed < 0 { bleSpeedSmoothed = bleSpeed }
+            let alpha = 1 - exp(-dt / 0.10)
+            bleSpeedSmoothed += (bleSpeed - bleSpeedSmoothed) * alpha
+            displaySpeed = bleSpeedSmoothed
+        } else {
+            bleSpeedSmoothed = -1
+            displaySpeed = speedProvider.speedKmh
+        }
         let elapsed = dashboardStartedAt.map { now.timeIntervalSince($0) } ?? 0
         dashboardDistance += displaySpeed / 3.6 * dt
 
@@ -2297,7 +2314,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         telemetry.avgSpeed = elapsed > 5 ? dashboardDistance / elapsed * 3.6 : 0
         telemetry.boost = dashBoost
         telemetry.boostPhase = dashBoostPhase
-        telemetry.gpsStatus = gpsStatusText
+        telemetry.gpsStatus = telemetryFresh ? "BLE 实车" : gpsStatusText
         telemetry.totalOdo = lifetimeOdoKm + dashboardDistance / 1000
         guard let plan = liveDisplay else { return }
         guard let image = DashboardOverlayRenderer.render(

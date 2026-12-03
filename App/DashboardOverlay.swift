@@ -57,7 +57,7 @@ enum DashboardOverlayRenderer {
     static let dialCenter = CGPoint(x: 166, y: 240)
     static let dialRadius: CGFloat = 150
 
-    private static let boostPurple = (r: 0.62, g: 0.30, b: 1.0)
+    private static let boostPurple = (r: 0.694, g: 0.294, b: 1.0)
 
     static func render(size: CGSize, telemetry t: DashboardTelemetry) -> CGImage? {
         let width = Int(size.width)
@@ -244,21 +244,22 @@ enum DashboardOverlayRenderer {
             }
         }
 
-        // 指针：细长三角，纯白，加速时靠外圈紫光表达，指针本身不变色
+        // 指针：细长三角，纯白。保留最近几帧位置做残影，让指针「扫过」而不是「跳过去」。
         let angle = dialAngle(value)
-        let tip = CGPoint(x: center.x + cos(angle) * (radius - 34),
-                          y: center.y + sin(angle) * (radius - 34))
-        let back = CGPoint(x: center.x - cos(angle) * 9,
-                           y: center.y - sin(angle) * 9)
-        let nx = cos(angle + .pi / 2) * 5.5
-        let ny = sin(angle + .pi / 2) * 5.5
-        ctx.setFillColor(cgba(1, 1, 1, 0.92))
-        ctx.beginPath()
-        ctx.move(to: flipPoint(tip))
-        ctx.addLine(to: flipPoint(CGPoint(x: back.x + nx, y: back.y + ny)))
-        ctx.addLine(to: flipPoint(CGPoint(x: back.x - nx, y: back.y - ny)))
-        ctx.closePath()
-        ctx.fillPath()
+        if let last = needleTrail.last, abs(angle - last) > 0.7 { needleTrail.removeAll() }
+        needleTrail.append(angle)
+        if needleTrail.count > 4 { needleTrail.removeFirst(needleTrail.count - 4) }
+        let trailAlphas: [CGFloat] = [0, 0.14, 0.075, 0.035]
+        // 指针几乎不动时不画残影，避免静止时白针发虚发胖
+        let spread = (needleTrail.max() ?? 0) - (needleTrail.min() ?? 0)
+        if needleTrail.count > 1, spread > 0.004 {
+            for i in 0..<(needleTrail.count - 1) {
+                let age = needleTrail.count - 1 - i
+                drawNeedle(ctx, center: center, radius: radius, angle: needleTrail[i],
+                           alpha: trailAlphas[min(age, 3)], widthScale: 0.85)
+            }
+        }
+        drawNeedle(ctx, center: center, radius: radius, angle: angle, alpha: 0.92, widthScale: 1)
         ctx.setFillColor(cgba(1, 1, 1, 0.96))
         ctx.fillEllipse(in: flip(CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)))
 
@@ -306,6 +307,26 @@ enum DashboardOverlayRenderer {
     /// 刻度、数字、指针、弧线全部用这一个函数，避免出现上下镜像。
     private static func dialAngle(_ fraction: CGFloat) -> CGFloat {
         .pi * 0.75 + .pi * 1.5 * fraction
+    }
+
+    /// 最近几帧的指针角度（用于残影）。
+    private static var needleTrail: [CGFloat] = []
+
+    private static func drawNeedle(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
+                                   angle: CGFloat, alpha: CGFloat, widthScale: CGFloat) {
+        let tip = CGPoint(x: center.x + cos(angle) * (radius - 34),
+                          y: center.y + sin(angle) * (radius - 34))
+        let back = CGPoint(x: center.x - cos(angle) * 9,
+                           y: center.y - sin(angle) * 9)
+        let nx = cos(angle + .pi / 2) * 5.5 * widthScale
+        let ny = sin(angle + .pi / 2) * 5.5 * widthScale
+        ctx.setFillColor(cgba(1, 1, 1, alpha))
+        ctx.beginPath()
+        ctx.move(to: flipPoint(tip))
+        ctx.addLine(to: flipPoint(CGPoint(x: back.x + nx, y: back.y + ny)))
+        ctx.addLine(to: flipPoint(CGPoint(x: back.x - nx, y: back.y - ny)))
+        ctx.closePath()
+        ctx.fillPath()
     }
 
     /// 用采样点画弧：每个点都走 flipPoint，和刻度/指针共用同一套坐标。

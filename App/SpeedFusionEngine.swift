@@ -49,8 +49,9 @@ public final class SpeedFusionEngine {
     public var fusionEnabled: Bool = true
 
     /// Assumed iOS CoreLocation internal velocity filter group delay (seconds).
-    /// Tunable in UI: 0.8s (light), 1.4s (recommended default), 2.0s (aggressive).
-    public var gpsInternalLagSeconds: Double = 1.4
+    /// Tunable in UI: 0.8s (light), 1.4s (legacy default), 2.0s (aggressive).
+    /// 跟手模式：假设 GPS 只滞后 0.8s，修正追得更紧。
+    public var gpsInternalLagSeconds: Double = 0.8
 
     // 2D velocity in gyro-stabilized horizontal world plane (m/s)
     private var vx: Double = 0
@@ -544,7 +545,7 @@ public final class SpeedFusionEngine {
         } else if abs(lastFwdMps2) > 0.65 {
             gain = 0.55
         } else {
-            gain = 0.70
+            gain = 0.80
         }
         if speedAccuracyMps > 2.5 {
             gain *= 0.78
