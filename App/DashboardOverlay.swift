@@ -88,11 +88,7 @@ enum DashboardOverlayRenderer {
         // 3) 车速表（完整绘制，后面用蒙版统一抠窗口）
         drawSpeedDial(context, t: t)
 
-        // 4) 全屏边缘紫色警报（加速时才出现）
-        drawEdgeAlert(context, boost: t.boost, phase: t.boostPhase,
-                      width: designWidth, height: designHeight)
-
-        // 5) 用高斯模糊蒙版挖出羽化窗口
+        // 4) 用高斯模糊蒙版挖出羽化窗口
         guard let base = context.makeImage() else { return nil }
         return windowMasked(base, pixelSize: CGSize(width: width, height: height))
     }
@@ -102,58 +98,71 @@ enum DashboardOverlayRenderer {
     private static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
     /// 生成高斯羽化蒙版并应用到罩上：窗口内透明，边缘平滑过渡。
-    /// 车速表与底部两条要在模糊之后再补白，否则会被窗口边缘的模糊扩散削弱。
+    /// 车速表与顶部音乐条要在模糊之后再补白，否则会被窗口边缘的模糊扩散削弱。
+    /// 蒙版只由窗口尺寸决定，缓存起来，省掉每帧的模糊运算。
+    private static var cachedMask: CIImage?
+    private static var cachedMaskSize: CGSize = .zero
+
     private static func windowMasked(_ image: CGImage, pixelSize: CGSize) -> CGImage? {
         let w = Int(pixelSize.width)
         let h = Int(pixelSize.height)
-        guard w > 0, h > 0,
-              let maskCtx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
-                                      bitmapInfo: CGImageAlphaInfo.none.rawValue)
-        else { return image }
-
-        let s = pixelSize.width / designWidth
-
-        // 白 = 保留罩，黑 = 挖空
-        maskCtx.setFillColor(CGColor(gray: 1, alpha: 1))
-        maskCtx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-        let rect = CGRect(x: window.minX * s,
-                          y: (designHeight - window.maxY) * s,
-                          width: window.width * s,
-                          height: window.height * s)
-        maskCtx.setFillColor(CGColor(gray: 0, alpha: 1))
-        maskCtx.addPath(CGPath(roundedRect: rect, cornerWidth: 30 * s, cornerHeight: 30 * s, transform: nil))
-        maskCtx.fillPath()
-
-        guard let maskCG = maskCtx.makeImage() else { return image }
-
-        // 保护层：透明底 + 白色车速表圆 + 白色信息带（模糊之后叠加，保证不被削）
-        let protectCtx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                                   bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        var protectCI = CIImage.empty()
-        if let pc = protectCtx {
-            pc.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-            let dialRect = CGRect(x: (dialCenter.x - dialRadius - 12) * s,
-                                  y: (designHeight - dialCenter.y - dialRadius - 12) * s,
-                                  width: (dialRadius + 12) * 2 * s,
-                                  height: (dialRadius + 12) * 2 * s)
-            pc.fillEllipse(in: dialRect)
-            let musicRect = CGRect(x: (musicBar.minX - 6) * s,
-                                   y: (designHeight - musicBar.maxY - 6) * s,
-                                   width: (musicBar.width + 12) * s,
-                                   height: (musicBar.height + 12) * s)
-            pc.fill(musicRect)
-            if let pcg = pc.makeImage() { protectCI = CIImage(cgImage: pcg) }
-        }
+        guard w > 0, h > 0 else { return image }
 
         let extent = CGRect(x: 0, y: 0, width: pixelSize.width, height: pixelSize.height)
-        // clampedToExtent 防止模糊在画面边界按透明取样，否则整屏四周会多出一圈羽化
-        let blurred = CIImage(cgImage: maskCG)
-            .clampedToExtent()
-            .applyingGaussianBlur(sigma: feather * s * 0.55)
-            .cropped(to: extent)
-        let combinedMask = protectCI.composited(over: blurred).cropped(to: extent)
+        let combinedMask: CIImage
+        if cachedMaskSize == pixelSize, let mask = cachedMask {
+            combinedMask = mask
+        } else {
+            guard let maskCtx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue)
+            else { return image }
+
+            let s = pixelSize.width / designWidth
+
+            // 白 = 保留罩，黑 = 挖空
+            maskCtx.setFillColor(CGColor(gray: 1, alpha: 1))
+            maskCtx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            let rect = CGRect(x: window.minX * s,
+                              y: (designHeight - window.maxY) * s,
+                              width: window.width * s,
+                              height: window.height * s)
+            maskCtx.setFillColor(CGColor(gray: 0, alpha: 1))
+            maskCtx.addPath(CGPath(roundedRect: rect, cornerWidth: 30 * s, cornerHeight: 30 * s, transform: nil))
+            maskCtx.fillPath()
+
+            guard let maskCG = maskCtx.makeImage() else { return image }
+
+            // 保护层：透明底 + 白色车速表圆 + 白色音乐条（模糊之后叠加，保证不被削）
+            let protectCtx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            var protectCI = CIImage.empty()
+            if let pc = protectCtx {
+                pc.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+                let dialRect = CGRect(x: (dialCenter.x - dialRadius - 12) * s,
+                                      y: (designHeight - dialCenter.y - dialRadius - 12) * s,
+                                      width: (dialRadius + 12) * 2 * s,
+                                      height: (dialRadius + 12) * 2 * s)
+                pc.fillEllipse(in: dialRect)
+                let musicRect = CGRect(x: (musicBar.minX - 6) * s,
+                                       y: (designHeight - musicBar.maxY - 6) * s,
+                                       width: (musicBar.width + 12) * s,
+                                       height: (musicBar.height + 12) * s)
+                pc.fill(musicRect)
+                if let pcg = pc.makeImage() { protectCI = CIImage(cgImage: pcg) }
+            }
+
+            // clampedToExtent 防止模糊在画面边界按透明取样，否则整屏四周会多出一圈羽化
+            let blurred = CIImage(cgImage: maskCG)
+                .clampedToExtent()
+                .applyingGaussianBlur(sigma: feather * s * 0.55)
+                .cropped(to: extent)
+            combinedMask = protectCI.composited(over: blurred).cropped(to: extent)
+            cachedMask = combinedMask
+            cachedMaskSize = pixelSize
+        }
+
         let shield = CIImage(cgImage: image)
         let blended = shield.applyingFilter("CIBlendWithMask", parameters: [
             kCIInputMaskImageKey: combinedMask,
@@ -182,29 +191,29 @@ enum DashboardOverlayRenderer {
         ctx.restoreGState()
 
         // 外圈描边
-        ctx.setStrokeColor(cgba(1, 1, 1, 0.10))
-        ctx.setLineWidth(1.2)
+        ctx.setStrokeColor(cgba(1, 1, 1, 0.07))
+        ctx.setLineWidth(1)
         ctx.strokeEllipse(in: flip(CGRect(x: center.x - radius - 12, y: center.y - radius - 12,
                                           width: (radius + 12) * 2, height: (radius + 12) * 2)))
 
-        let start = CGFloat.pi * 1.25
-        let end = -CGFloat.pi * 0.25
-        let value = min(max(t.speed, 0), 180) / 180
+        let value = CGFloat(min(max(t.speed, 0), 180) / 180)
 
         // 速度弧底
         ctx.setLineCap(.round)
-        ctx.setLineWidth(9)
-        ctx.setStrokeColor(cgba(1, 1, 1, 0.08))
-        ctx.addArc(center: flipPoint(center), radius: radius - 16, startAngle: start, endAngle: end, clockwise: false)
+        ctx.setLineWidth(8)
+        ctx.setStrokeColor(cgba(1, 1, 1, 0.07))
+        ctx.addPath(arcPath(center: center, radius: radius - 16, from: dialAngle(0), to: dialAngle(1)))
         ctx.strokePath()
 
-        // 速度弧进度
+        // 速度弧进度：青 → 蓝，加速时尾端缓慢偏紫
         if value > 0.004 {
             ctx.saveGState()
-            let colors = [cgba(0.20, 0.92, 0.86, 1), cgba(0.16, 0.55, 0.95, 1)] as CFArray
-            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
-                ctx.addArc(center: flipPoint(center), radius: radius - 16, startAngle: start,
-                           endAngle: start + (end - start) * value, clockwise: false)
+            let tail = boostTint(t.boost, alpha: 1)
+            let colors = [cgba(0.20, 0.92, 0.86, 1), cgba(0.16, 0.55, 0.95, 1), tail] as CFArray
+            if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
+                                  locations: [0, 0.55, 1]) {
+                ctx.addPath(arcPath(center: center, radius: radius - 16,
+                                    from: dialAngle(0), to: dialAngle(value)))
                 ctx.replacePathWithStrokedPath()
                 ctx.clip()
                 ctx.drawLinearGradient(g,
@@ -217,46 +226,48 @@ enum DashboardOverlayRenderer {
 
         // 刻度：0–180，每 10 一格，每 20 一主刻度带数字
         for i in 0...18 {
-            let angle = start + (end - start) * CGFloat(i) / 18
+            let angle = dialAngle(CGFloat(i) / 18)
             let major = i % 2 == 0
             let outer = radius - 26
-            let inner = outer - (major ? 14 : 7)
-            ctx.setLineWidth(major ? 2 : 1)
-            ctx.setStrokeColor(cgba(1, 1, 1, major ? 0.55 : 0.18))
+            let inner = outer - (major ? 13 : 6)
+            ctx.setLineWidth(major ? 1.8 : 1)
+            ctx.setStrokeColor(cgba(1, 1, 1, major ? 0.50 : 0.16))
             ctx.move(to: flipPoint(CGPoint(x: center.x + cos(angle) * inner, y: center.y + sin(angle) * inner)))
             ctx.addLine(to: flipPoint(CGPoint(x: center.x + cos(angle) * outer, y: center.y + sin(angle) * outer)))
             ctx.strokePath()
 
             if major {
-                let r = outer - 26
+                let r = outer - 24
                 drawText(ctx, "\(i * 10)",
                          at: CGPoint(x: center.x + cos(angle) * r, y: center.y + sin(angle) * r),
-                         size: 12, weight: .medium, color: cgba(1, 1, 1, 0.55), anchor: .center)
+                         size: 11.5, weight: .medium, color: cgba(1, 1, 1, 0.48), anchor: .center)
             }
         }
 
-        // 指针
-        let angle = start + (end - start) * value
-        ctx.saveGState()
-        let c = flipPoint(center)
-        ctx.translateBy(x: c.x, y: c.y)
-        ctx.rotate(by: angle)
-        ctx.setFillColor(t.boost > 0.3
-                         ? cgba(boostPurple.r, boostPurple.g, boostPurple.b, 1)
-                         : cgba(1.0, 0.28, 0.34, 1))
+        // 指针：细长三角，纯白，加速时靠外圈紫光表达，指针本身不变色
+        let angle = dialAngle(value)
+        let tip = CGPoint(x: center.x + cos(angle) * (radius - 34),
+                          y: center.y + sin(angle) * (radius - 34))
+        let back = CGPoint(x: center.x - cos(angle) * 9,
+                           y: center.y - sin(angle) * 9)
+        let nx = cos(angle + .pi / 2) * 5.5
+        let ny = sin(angle + .pi / 2) * 5.5
+        ctx.setFillColor(cgba(1, 1, 1, 0.92))
         ctx.beginPath()
-        ctx.move(to: CGPoint(x: radius - 34, y: 0))
-        ctx.addLine(to: CGPoint(x: -10, y: -6))
-        ctx.addLine(to: CGPoint(x: -10, y: 6))
+        ctx.move(to: flipPoint(tip))
+        ctx.addLine(to: flipPoint(CGPoint(x: back.x + nx, y: back.y + ny)))
+        ctx.addLine(to: flipPoint(CGPoint(x: back.x - nx, y: back.y - ny)))
         ctx.closePath()
         ctx.fillPath()
-        ctx.restoreGState()
+        ctx.setFillColor(cgba(1, 1, 1, 0.96))
+        ctx.fillEllipse(in: flip(CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)))
 
-        // 中心读数
-        drawText(ctx, String(format: "%.0f", t.speed), at: CGPoint(x: center.x, y: center.y - 50),
-                 size: 60, weight: .bold, color: cgba(1, 1, 1, 1), anchor: .center)
-        drawText(ctx, "km/h", at: CGPoint(x: center.x, y: center.y + 10),
-                 size: 12, weight: .regular, color: cgba(1, 1, 1, 0.42), anchor: .center)
+        // 中心读数：机械滚轮式，速度连续变化时数字平滑滚动而不是整数跳变
+        drawOdometerSpeed(ctx, value: t.speed,
+                          at: CGPoint(x: center.x, y: center.y - 52),
+                          size: 62, color: cgba(1, 1, 1, 1))
+        drawText(ctx, "km/h", at: CGPoint(x: center.x, y: center.y + 13),
+                 size: 11, weight: .regular, color: cgba(1, 1, 1, 0.40), anchor: .center)
 
         // 骑行时长 + 本次里程（表心下方，字号放大便于远看）
         let minutes = Int(t.rideSeconds) / 60
@@ -281,170 +292,186 @@ enum DashboardOverlayRenderer {
         drawText(ctx, t.gear, at: CGPoint(x: center.x - radius * 0.58, y: center.y + radius * 0.60),
                  size: 20, weight: .heavy, color: cgba(0.20, 0.92, 0.86, 1), anchor: .center)
 
-        // 紫色粒子：静止漂浮，加速时向速度数字汇聚
-        drawParticles(ctx, center: center, radius: radius, boost: t.boost,
-                      speed: t.speed, phase: t.boostPhase)
+        // 极淡的紫色星尘：静止时缓慢漂移，加速时微微内收、变亮（不做爆发式粒子）
+        drawDust(ctx, center: center, radius: radius, boost: t.boost, phase: t.boostPhase)
 
-        // 猛烈加速时的紫色光效
-        if t.boost > 0.01 {
-            drawBoostGlow(ctx, center: center, radius: radius, boost: t.boost, phase: t.boostPhase)
-            drawSpeedNumberGlow(ctx, center: center, boost: t.boost, phase: t.boostPhase)
+        // 加速时只在表盘外圈加一层缓慢呼吸的紫光，速度数字后面补一圈极淡光晕
+        if t.boost > 0.02 {
+            drawBoostAura(ctx, center: center, radius: radius, boost: t.boost, phase: t.boostPhase)
+            drawSpeedHalo(ctx, center: center, boost: t.boost, phase: t.boostPhase)
         }
     }
 
-    /// 确定性伪随机，保证同一粒子每帧身份稳定。
+    /// 表盘角度：视觉坐标系（y 向下），左下 135° → 正上 270° → 右下 405°。
+    /// 刻度、数字、指针、弧线全部用这一个函数，避免出现上下镜像。
+    private static func dialAngle(_ fraction: CGFloat) -> CGFloat {
+        .pi * 0.75 + .pi * 1.5 * fraction
+    }
+
+    /// 用采样点画弧：每个点都走 flipPoint，和刻度/指针共用同一套坐标。
+    private static func arcPath(center: CGPoint, radius: CGFloat,
+                                from: CGFloat, to: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let steps = max(2, Int(abs(to - from) / 0.03))
+        for i in 0...steps {
+            let a = from + (to - from) * CGFloat(i) / CGFloat(steps)
+            let point = flipPoint(CGPoint(x: center.x + cos(a) * radius,
+                                          y: center.y + sin(a) * radius))
+            if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+        }
+        return path
+    }
+
+    /// 加速色：boost 为 0 时保持蓝色，越高越偏紫。
+    private static func boostTint(_ boost: Double, alpha: CGFloat = 1) -> CGColor {
+        let b = CGFloat(min(max(boost, 0), 1))
+        let r = 0.16 + (CGFloat(boostPurple.r) - 0.16) * b
+        let g = 0.55 + (CGFloat(boostPurple.g) - 0.55) * b
+        let bl = 0.95 + (CGFloat(boostPurple.b) - 0.95) * b
+        return cgba(r, g, bl, alpha)
+    }
+
+    /// 确定性伪随机，保证同一颗星尘每帧身份稳定。
     private static func noise(_ index: Int, _ salt: Double) -> Double {
         let seed = Double(index) * 12.9898 + salt * 78.233
         return abs(sin(seed) * 43758.5453).truncatingRemainder(dividingBy: 1)
     }
 
-    /// 紫色粒子层：
-    /// - 静止（boost≈0）：绕表心缓慢漂浮、呼吸明灭
-    /// - 加速：向表心（速度数字）汇聚，速度越快收得越快越亮
-    /// 两种形态按 boost 线性混合，切换不会跳变。
-    private static func drawParticles(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
-                                      boost: Double, speed: Double, phase: Double) {
+    /// 表盘里的星尘：16 颗极小光点，十几秒才漂移一个来回，缓慢明灭。
+    /// 加速时不迸发，只轻微内收并提亮，保持画面安静。
+    private static func drawDust(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
+                                 boost: Double, phase: Double) {
         let b = min(max(boost, 0), 1)
-        let mix = min(1.0, b * 2.6)          // 汇聚权重
-        // 汇聚速率随 boost 与车速提升：越快越猛
-        let gatherRate = 0.10 + b * 0.55 + min(1.0, speed / 90.0) * 0.35
-        let count = 56
+        let count = 16
 
         ctx.saveGState()
         ctx.setBlendMode(.plusLighter)
         for i in 0..<count {
-            let r1 = noise(i, 1), r2 = noise(i, 2), r3 = noise(i, 3), r4 = noise(i, 4)
+            let r1 = noise(i, 1), r2 = noise(i, 2), r3 = noise(i, 3)
             let angle = r1 * Double.pi * 2
+            let drift = sin(phase * 0.16 + r3 * 6.28) * 4.0
+            let baseR = radius * (0.30 + 0.60 * r2)
+            let rr = (baseR + drift) * (1 - 0.22 * b)
+            let x = center.x + CGFloat(cos(angle) * rr)
+            let y = center.y + CGFloat(sin(angle) * rr) * 0.94
+            let twinkle = 0.5 + 0.5 * sin(phase * 0.55 + r1 * 6.28)
+            let alpha = (0.10 + 0.12 * twinkle) + 0.22 * b
+            let size = CGFloat(1.0 + r2 * 1.4) * (1 + 0.5 * CGFloat(b))
 
-            // —— 静止漂浮
-            let idleRadius = radius * (0.28 + 0.62 * r2)
-            let bob = sin(phase * (0.45 + r3 * 0.75) + r4 * 6.28) * 9
-            let idleX = center.x + CGFloat(cos(angle) * (idleRadius + bob))
-            let idleY = center.y + CGFloat(sin(angle) * (idleRadius + bob) * 0.92)
-            let idleAlpha = 0.30 + 0.34 * (0.5 + 0.5 * sin(phase * 1.15 + r1 * 6.28))
-
-            // —— 向中心汇聚
-            let progress = (phase * gatherRate * (0.7 + r2 * 0.6) + r3).truncatingRemainder(dividingBy: 1)
-            let startRadius = radius * (0.86 + r4 * 0.26)
-            let gatherRadius = CGFloat(startRadius * (1 - progress * 0.93))
-            let gatherX = center.x + CGFloat(cos(angle) * Double(gatherRadius))
-            let gatherY = center.y + CGFloat(sin(angle) * Double(gatherRadius)) * 0.94
-            let gatherAlpha = progress * 0.95 * (0.45 + 0.55 * b)
-
-            let mixC = CGFloat(mix)
-            let x = idleX + (gatherX - idleX) * mixC
-            let y = idleY + (gatherY - idleY) * mixC
-            let alpha = idleAlpha * (1 - mix) + gatherAlpha * mix
-            guard alpha > 0.02 else { continue }
-
-            let baseSize = CGFloat(1.5 + r2 * 2.4)
-            let size = baseSize * (1 + CGFloat(mix) * CGFloat(progress) * 0.55)
-
-            // 汇聚时补一段径向拖尾，强化“被吸进去”的速度感
-            if mix > 0.15 {
-                let tailLength = CGFloat(6 + r4 * 10) * CGFloat(mix) * CGFloat(0.4 + progress)
-                let tx = x + CGFloat(cos(angle)) * tailLength
-                let ty = y + CGFloat(sin(angle)) * tailLength
-                ctx.setStrokeColor(cgba(0.72, 0.45, 1.0, alpha * 0.35))
-                ctx.setLineWidth(max(1, size * 0.7))
-                ctx.setLineCap(.round)
-                ctx.move(to: CGPoint(x: x, y: y))
-                ctx.addLine(to: CGPoint(x: tx, y: ty))
-                ctx.strokePath()
-            }
-
-            // 柔光晕：让粒子看起来是发光的而不是实心点
-            let halo = size * 3.4
-            ctx.setFillColor(cgba(0.62, 0.34, 1.0, alpha * 0.22))
-            ctx.fillEllipse(in: flip(CGRect(x: x - halo / 2, y: y - halo / 2, width: halo, height: halo)))
-
-            ctx.setFillColor(cgba(0.86, 0.68, 1.0, alpha))
-            ctx.fillEllipse(in: flip(CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size)))
+            ctx.setFillColor(cgba(0.80, 0.72, 1.0, CGFloat(alpha)))
+            ctx.fillEllipse(in: flip(CGRect(x: x - size / 2, y: y - size / 2,
+                                            width: size, height: size)))
         }
         ctx.restoreGState()
     }
 
-    /// 速度数字背后的紫色光晕，随 boost 脉冲。
-    private static func drawSpeedNumberGlow(_ ctx: CGContext, center: CGPoint,
-                                            boost: Double, phase: Double) {
-        let b = min(max(boost, 0), 1)
-        let pulse = 0.7 + 0.3 * sin(phase * 9.5)
-        ctx.saveGState()
-        ctx.setBlendMode(.plusLighter)
-        let colors = [cgba(boostPurple.r, boostPurple.g, boostPurple.b, 0.34 * b * pulse),
-                      cgba(boostPurple.r, boostPurple.g, boostPurple.b, 0)] as CFArray
-        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
-            ctx.drawRadialGradient(g,
-                                   startCenter: flipPoint(CGPoint(x: center.x, y: center.y - 20)),
-                                   startRadius: 6,
-                                   endCenter: flipPoint(CGPoint(x: center.x, y: center.y - 20)),
-                                   endRadius: 150, options: [])
-        }
-        ctx.restoreGState()
-    }
-
-    /// 全屏边缘的紫色氙气警报：四条边向内扩散的紫光，加速越猛闪得越急越亮。
-    static func drawEdgeAlert(_ ctx: CGContext, boost: Double, phase: Double,
-                              width: CGFloat = 848, height: CGFloat = 480) {
-        let b = min(max(boost, 0), 1)
-        guard b > 0.03 else { return }
-        // 两段不同频率叠加，形成“警报”那种不规则急闪
-        let pulse = 0.45 + 0.55 * (0.6 * abs(sin(phase * 7.2)) + 0.4 * abs(sin(phase * 12.7 + 1.1)))
-        let strength = b * pulse
-        let depth: CGFloat = 120
-
-        ctx.saveGState()
-        ctx.setBlendMode(.plusLighter)
-        let edgeColor = cgba(0.58, 0.24, 1.0, 0.50 * strength)
-        let clear = cgba(0.58, 0.24, 1.0, 0)
-
-        // 上 / 下
-        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                              colors: [edgeColor, clear] as CFArray, locations: [0, 1]) {
-            ctx.drawLinearGradient(g, start: flipPoint(CGPoint(x: 0, y: 0)),
-                                   end: flipPoint(CGPoint(x: 0, y: depth)), options: [])
-            ctx.drawLinearGradient(g, start: flipPoint(CGPoint(x: 0, y: height)),
-                                   end: flipPoint(CGPoint(x: 0, y: height - depth)), options: [])
-            ctx.drawLinearGradient(g, start: flipPoint(CGPoint(x: 0, y: 0)),
-                                   end: flipPoint(CGPoint(x: depth, y: 0)), options: [])
-            ctx.drawLinearGradient(g, start: flipPoint(CGPoint(x: width, y: 0)),
-                                   end: flipPoint(CGPoint(x: width - depth, y: 0)), options: [])
-        }
-
-        // 内侧细描边，脉冲时像氙气灯管
-        ctx.setStrokeColor(cgba(0.70, 0.45, 1.0, 0.55 * strength))
-        ctx.setLineWidth(2.4)
-        ctx.stroke(flip(CGRect(x: 1.2, y: 1.2, width: width - 2.4, height: height - 2.4)))
-        ctx.restoreGState()
-    }
-
-    /// 加速时表盘外圈的紫色光环脉冲。
-    private static func drawBoostGlow(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
+    /// 加速时表盘外圈的一层柔光：三层描边由外到内收紧，慢速呼吸而不是急闪。
+    private static func drawBoostAura(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
                                       boost: Double, phase: Double) {
-        let b = min(max(boost, 0), 1)
-        let pulse = 0.72 + 0.28 * sin(phase * 11)
-
-        for layer in 0..<5 {
-            let expand = CGFloat(layer) * 5
-            let alpha = b * pulse * (0.30 - Double(layer) * 0.052)
-            if alpha <= 0 { continue }
-            ctx.setStrokeColor(cgba(boostPurple.r, boostPurple.g, boostPurple.b, alpha))
-            ctx.setLineWidth(6 - CGFloat(layer) * 0.9)
-            ctx.strokeEllipse(in: flip(CGRect(x: center.x - radius - 6 - expand,
-                                              y: center.y - radius - 6 - expand,
-                                              width: (radius + 6 + expand) * 2,
-                                              height: (radius + 6 + expand) * 2)))
-        }
+        let b = CGFloat(min(max(boost, 0), 1))
+        let breath = 0.86 + 0.14 * CGFloat(sin(phase * 1.5))
 
         ctx.saveGState()
-        let glowColors = [cgba(boostPurple.r, boostPurple.g, boostPurple.b, 0.20 * b * pulse),
-                          cgba(boostPurple.r, boostPurple.g, boostPurple.b, 0)] as CFArray
-        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glowColors, locations: [0, 1]) {
-            ctx.drawRadialGradient(g,
-                                   startCenter: flipPoint(center), startRadius: radius * 0.45,
-                                   endCenter: flipPoint(center), endRadius: radius * 1.05, options: [])
+        ctx.setBlendMode(.plusLighter)
+        ctx.setLineCap(.round)
+        let layers: [(CGFloat, CGFloat)] = [(16, 0.045), (7, 0.10), (2.2, 0.26)]
+        for (width, alpha) in layers {
+            ctx.setStrokeColor(cgba(CGFloat(boostPurple.r), CGFloat(boostPurple.g),
+                                    CGFloat(boostPurple.b), alpha * b * breath))
+            ctx.setLineWidth(width)
+            ctx.addPath(arcPath(center: center, radius: radius + 2,
+                                from: dialAngle(0), to: dialAngle(1)))
+            ctx.strokePath()
         }
         ctx.restoreGState()
+    }
+
+    /// 速度数字背后极淡的紫色光晕，慢呼吸。
+    private static func drawSpeedHalo(_ ctx: CGContext, center: CGPoint,
+                                      boost: Double, phase: Double) {
+        let b = CGFloat(min(max(boost, 0), 1))
+        let breath = 0.9 + 0.1 * CGFloat(sin(phase * 1.2))
+        ctx.saveGState()
+        ctx.setBlendMode(.plusLighter)
+        let colors = [cgba(CGFloat(boostPurple.r), CGFloat(boostPurple.g),
+                           CGFloat(boostPurple.b), 0.12 * b * breath),
+                      cgba(CGFloat(boostPurple.r), CGFloat(boostPurple.g),
+                           CGFloat(boostPurple.b), 0)] as CFArray
+        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                              colors: colors, locations: [0, 1]) {
+            ctx.drawRadialGradient(g,
+                                   startCenter: flipPoint(CGPoint(x: center.x, y: center.y - 18)),
+                                   startRadius: 8,
+                                   endCenter: flipPoint(CGPoint(x: center.x, y: center.y - 18)),
+                                   endRadius: 95, options: [])
+        }
+        ctx.restoreGState()
+    }
+
+    // MARK: - 速度数字（滚轮）
+
+    /// 仪表数字字体：DIN Alternate，等宽、机械感强；取不到时回退 Helvetica。
+    private static func instrumentFont(_ size: CGFloat) -> CTFont {
+        var font = CTFontCreateWithName("DINAlternate-Bold" as CFString, size, nil)
+        if CTFontGetGlyphCount(font) == 0 {
+            font = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, size, nil)
+        }
+        return font
+    }
+
+    private static func measure(_ string: String, font: CTFont) -> CGFloat {
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: attrs))
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    /// 机械滚轮式速度：数值连续变化时每一位平滑滚动，而不是整数跳变。
+    /// 每位数码被裁在自己的单元格里，上下两颗数字按小数部分错位，滚过即进位。
+    private static func drawOdometerSpeed(_ ctx: CGContext, value: Double,
+                                          at point: CGPoint, size: CGFloat, color: CGColor) {
+        let font = instrumentFont(size)
+        let cellW = measure("0", font: font)
+        let cellH = size * 1.14
+        let v = min(max(value.isFinite ? value : 0, 0), 999)
+        let digits = max(1, String(Int(v)).count)
+        var left = point.x - cellW * CGFloat(digits) / 2
+
+        ctx.saveGState()
+        for k in stride(from: digits - 1, through: 0, by: -1) {
+            let place = pow(10.0, Double(k))
+            let raw = (v / place).truncatingRemainder(dividingBy: 10)
+            let base = Int(floor(raw))
+            let frac = CGFloat(raw - Double(base))
+            let cell = CGRect(x: left, y: point.y - 2, width: cellW, height: cellH)
+
+            ctx.saveGState()
+            ctx.clip(to: flip(cell))
+            drawDigit(ctx, base % 10, centerX: cell.midX, topY: cell.minY - frac * cellH,
+                      font: font, color: color)
+            if frac > 0.002 {
+                drawDigit(ctx, (base + 1) % 10, centerX: cell.midX,
+                          topY: cell.minY + (1 - frac) * cellH, font: font, color: color)
+            }
+            ctx.restoreGState()
+            left += cellW
+        }
+        ctx.restoreGState()
+    }
+
+    private static func drawDigit(_ ctx: CGContext, _ digit: Int, centerX: CGFloat, topY: CGFloat,
+                                  font: CTFont, color: CGColor) {
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): color
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(digit)", attributes: attrs))
+        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        ctx.textMatrix = .identity
+        ctx.textPosition = CGPoint(x: centerX - width / 2,
+                                   y: designHeight - topY - CTFontGetAscent(font))
+        CTLineDraw(line, ctx)
     }
 
     // MARK: - 顶部左右角

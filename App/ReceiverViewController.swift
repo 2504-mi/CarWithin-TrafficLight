@@ -2228,7 +2228,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         applyVideoAdjustment()
         // 用 GCD 定时器而不是 Timer：锁屏进后台时 RunLoop 会被挂起，GCD 源仍能触发
         let source = DispatchSource.makeTimerSource(queue: .main)
-        source.schedule(deadline: .now(), repeating: .milliseconds(120), leeway: .milliseconds(20))
+        source.schedule(deadline: .now(), repeating: .milliseconds(60), leeway: .milliseconds(12))
         source.setEventHandler { [weak self] in self?.pushDashboardOverlay() }
         source.resume()
         dashboardTimer = source
@@ -2264,17 +2264,17 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
         // 加速度 → 紫色动效强度（km/h/s）
         // 单帧差分噪声大，先做 EMA 平滑；九号限速 25，正常起步约 5~8 km/h/s，
-        // 所以阈值取 3 触发、9 满格，猛拧才会拉到最亮。
+        // 阈值取 3.5 触发、8.5 满格，只有真正猛拧才亮紫，日常通勤几乎不出现。
         let instantAccel = lastPushedSpeed >= 0 && dt > 0 ? (displaySpeed - lastPushedSpeed) / dt : 0
-        smoothedAccel = smoothedAccel * 0.72 + instantAccel * 0.28
+        smoothedAccel = smoothedAccel * 0.82 + instantAccel * 0.18
         var boostTarget: Double = 0
-        if smoothedAccel > 2.5 {
-            boostTarget = min(1, (smoothedAccel - 2.5) / 5.0)
+        if smoothedAccel > 3.5 {
+            boostTarget = min(1, (smoothedAccel - 3.5) / 5.0)
         }
         if boostTarget > dashBoost {
-            dashBoost += (boostTarget - dashBoost) * 0.6
+            dashBoost += (boostTarget - dashBoost) * 0.35
         } else {
-            dashBoost *= 0.92
+            dashBoost *= 0.955
             if dashBoost < 0.015 { dashBoost = 0 }
         }
         dashBoostPhase += dt
