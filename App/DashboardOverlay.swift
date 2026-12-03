@@ -25,6 +25,8 @@ struct DashboardTelemetry {
     var boost: Double = 0
     /// 动效相位（秒），驱动粒子与闪烁。
     var boostPhase: Double = 0
+    /// 加速上升沿的脉冲（1 → 0 衰减），只用来放一次扫光，不循环。
+    var boostImpulse: Double = 0
     /// 定位状态文案（GPS 12 km/h / 无信号 / 未授权），空则不显示。
     var gpsStatus: String = ""
     /// 累计总里程（km），跨次骑行持久化。
@@ -197,22 +199,24 @@ enum DashboardOverlayRenderer {
                                           width: (radius + 12) * 2, height: (radius + 12) * 2)))
 
         let value = CGFloat(min(max(t.speed, 0), 180) / 180)
+        let arcRadius = radius - 16
+        let boost = CGFloat(min(max(t.boost, 0), 1))
 
         // 速度弧底
         ctx.setLineCap(.round)
-        ctx.setLineWidth(8)
+        ctx.setLineWidth(8 + 3 * boost)
         ctx.setStrokeColor(cgba(1, 1, 1, 0.07))
-        ctx.addPath(arcPath(center: center, radius: radius - 16, from: dialAngle(0), to: dialAngle(1)))
+        ctx.addPath(arcPath(center: center, radius: arcRadius, from: dialAngle(0), to: dialAngle(1)))
         ctx.strokePath()
 
-        // 速度弧进度：青 → 蓝，加速时尾端缓慢偏紫
+        // 速度弧进度：青 → 蓝，加速时尾端偏品红
         if value > 0.004 {
             ctx.saveGState()
             let tail = boostTint(t.boost, alpha: 1)
             let colors = [cgba(0.20, 0.92, 0.86, 1), cgba(0.16, 0.55, 0.95, 1), tail] as CFArray
             if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
                                   locations: [0, 0.55, 1]) {
-                ctx.addPath(arcPath(center: center, radius: radius - 16,
+                ctx.addPath(arcPath(center: center, radius: arcRadius,
                                     from: dialAngle(0), to: dialAngle(value)))
                 ctx.replacePathWithStrokedPath()
                 ctx.clip()
@@ -222,6 +226,20 @@ enum DashboardOverlayRenderer {
                                        options: [])
             }
             ctx.restoreGState()
+        }
+
+        // 加速时的彗尾：叠在弧的末端，越靠近头部越亮越粗，尾巴本身就在表达「还在加速」
+        if boost > 0.02, value > 0.01 {
+            drawArcComet(ctx, center: center, radius: arcRadius, value: value, boost: boost)
+        }
+
+        // 弧末端的光头 + 上升沿的一次扫光
+        if value > 0.008 {
+            drawArcHead(ctx, center: center, radius: arcRadius, value: value, boost: boost)
+        }
+        if t.boostImpulse > 0.02, value > 0.02 {
+            drawArcSweep(ctx, center: center, radius: arcRadius, value: value,
+                         impulse: CGFloat(min(1, t.boostImpulse)))
         }
 
         // 刻度：0–180，每 10 一格，每 20 一主刻度带数字
@@ -264,9 +282,11 @@ enum DashboardOverlayRenderer {
         ctx.fillEllipse(in: flip(CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8)))
 
         // 中心读数：机械滚轮式，速度连续变化时数字平滑滚动而不是整数跳变
+        // 加速时数字极轻微偏品红（4%），是状态提示而不是特效
         drawOdometerSpeed(ctx, value: t.speed,
                           at: CGPoint(x: center.x, y: center.y - 52),
-                          size: 62, color: cgba(1, 1, 1, 1))
+                          size: 62,
+                          color: cgba(1 - 0.05 * boost, 1 - 0.09 * boost, 1, 1))
         drawText(ctx, "km/h", at: CGPoint(x: center.x, y: center.y + 13),
                  size: 11, weight: .regular, color: cgba(1, 1, 1, 0.40), anchor: .center)
 
@@ -296,9 +316,8 @@ enum DashboardOverlayRenderer {
         // 极淡的紫色星尘：静止时缓慢漂移，加速时微微内收、变亮（不做爆发式粒子）
         drawDust(ctx, center: center, radius: radius, boost: t.boost, phase: t.boostPhase)
 
-        // 加速时只在表盘外圈加一层缓慢呼吸的紫光，速度数字后面补一圈极淡光晕
+        // 加速时数字背后补一圈极淡光晕（能量集中在速度弧上，这里只做衬托）
         if t.boost > 0.02 {
-            drawBoostAura(ctx, center: center, radius: radius, boost: t.boost, phase: t.boostPhase)
             drawSpeedHalo(ctx, center: center, boost: t.boost, phase: t.boostPhase)
         }
     }
@@ -386,24 +405,77 @@ enum DashboardOverlayRenderer {
         ctx.restoreGState()
     }
 
-    /// 加速时表盘外圈的一层柔光：三层描边由外到内收紧，慢速呼吸而不是急闪。
-    private static func drawBoostAura(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
-                                      boost: Double, phase: Double) {
-        let b = CGFloat(min(max(boost, 0), 1))
-        let breath = 0.86 + 0.14 * CGFloat(sin(phase * 1.5))
+    /// 加速彗尾：沿速度弧从当前进度往回衰减约 45°，越往尾越细越暗。
+    /// 尾巴本身就是「加速度」的读数，不需要额外画圈。
+    private static func drawArcComet(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
+                                     value: CGFloat, boost: CGFloat) {
+        let start = dialAngle(0)
+        let head = dialAngle(value)
+        let span: CGFloat = 0.62          // 尾长（弧度，约 35°）
+        let segments = 9
 
         ctx.saveGState()
         ctx.setBlendMode(.plusLighter)
         ctx.setLineCap(.round)
-        let layers: [(CGFloat, CGFloat)] = [(16, 0.045), (7, 0.10), (2.2, 0.26)]
-        for (width, alpha) in layers {
-            ctx.setStrokeColor(cgba(CGFloat(boostPurple.r), CGFloat(boostPurple.g),
-                                    CGFloat(boostPurple.b), alpha * b * breath))
-            ctx.setLineWidth(width)
-            ctx.addPath(arcPath(center: center, radius: radius + 2,
-                                from: dialAngle(0), to: dialAngle(1)))
+        for i in 0..<segments {
+            let k = CGFloat(i) / CGFloat(segments - 1)      // 0 头部 → 1 尾梢
+            let from = max(start, head - span * (k + 0.10))
+            let to = max(start + 0.001, head - span * k)
+            guard to > from else { continue }
+            let fade = (1 - k) * (1 - k)
+            ctx.setStrokeColor(cgba(0.86, 0.66, 1.0, 0.40 * boost * fade))
+            ctx.setLineWidth((10 + 4 * boost) * (1 - k * 0.78))
+            ctx.addPath(arcPath(center: center, radius: radius, from: from, to: to))
             ctx.strokePath()
         }
+        ctx.restoreGState()
+    }
+
+    /// 速度弧末端的小光头：一个实心点 + 一圈径向柔光，让弧「有端点」。
+    private static func drawArcHead(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
+                                    value: CGFloat, boost: CGFloat) {
+        let a = dialAngle(value)
+        let p = CGPoint(x: center.x + cos(a) * radius, y: center.y + sin(a) * radius)
+        let core = CGFloat(2.0 + 1.6 * boost)
+
+        ctx.saveGState()
+        ctx.setBlendMode(.plusLighter)
+        let glow = 10 + 14 * boost
+        let colors = [cgba(0.80, 0.55, 1.0, 0.30 + 0.30 * boost),
+                      cgba(0.65, 0.35, 1.0, 0)] as CFArray
+        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+            ctx.drawRadialGradient(g, startCenter: flipPoint(p), startRadius: 0,
+                                   endCenter: flipPoint(p), endRadius: glow, options: [])
+        }
+        ctx.setFillColor(cgba(1, 1, 1, 0.85 + 0.15 * boost))
+        ctx.fillEllipse(in: flip(CGRect(x: p.x - core, y: p.y - core,
+                                        width: core * 2, height: core * 2)))
+        ctx.restoreGState()
+    }
+
+    /// 上升沿扫光：加速刚开始的一瞬间，一道亮弧从起点冲到当前进度后消散。
+    /// 只放一次，不循环，所以不会变成「一直在闪」。
+    private static func drawArcSweep(_ ctx: CGContext, center: CGPoint, radius: CGFloat,
+                                     value: CGFloat, impulse: CGFloat) {
+        let progress = pow(1 - impulse, 0.55)        // 前期快、后期收
+        let head = max(0, min(value, value * progress))
+        let span: CGFloat = 0.16
+        let from = max(dialAngle(0), dialAngle(head - span))
+        let to = dialAngle(head)
+        guard to > from else { return }
+        let alpha = impulse * impulse * 0.62
+
+        ctx.saveGState()
+        ctx.setBlendMode(.plusLighter)
+        ctx.setLineCap(.round)
+        ctx.setStrokeColor(cgba(0.86, 0.66, 1.0, alpha))
+        ctx.setLineWidth(13)
+        ctx.addPath(arcPath(center: center, radius: radius, from: from, to: to))
+        ctx.strokePath()
+        ctx.setStrokeColor(cgba(1, 1, 1, alpha * 0.85))
+        ctx.setLineWidth(4)
+        ctx.addPath(arcPath(center: center, radius: radius, from: from, to: to))
+        ctx.strokePath()
         ctx.restoreGState()
     }
 
@@ -415,7 +487,7 @@ enum DashboardOverlayRenderer {
         ctx.saveGState()
         ctx.setBlendMode(.plusLighter)
         let colors = [cgba(CGFloat(boostPurple.r), CGFloat(boostPurple.g),
-                           CGFloat(boostPurple.b), 0.12 * b * breath),
+                           CGFloat(boostPurple.b), 0.09 * b * breath),
                       cgba(CGFloat(boostPurple.r), CGFloat(boostPurple.g),
                            CGFloat(boostPurple.b), 0)] as CFArray
         if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
@@ -424,7 +496,7 @@ enum DashboardOverlayRenderer {
                                    startCenter: flipPoint(CGPoint(x: center.x, y: center.y - 18)),
                                    startRadius: 8,
                                    endCenter: flipPoint(CGPoint(x: center.x, y: center.y - 18)),
-                                   endRadius: 95, options: [])
+                                   endRadius: 88, options: [])
         }
         ctx.restoreGState()
     }

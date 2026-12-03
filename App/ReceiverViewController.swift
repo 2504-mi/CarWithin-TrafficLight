@@ -517,6 +517,9 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var smoothedAccel: Double = 0
     /// BLE 轮速的一阶平滑值；-1 表示当前没有可用的车辆遥测。
     private var bleSpeedSmoothed: Double = -1
+    /// 加速上升沿脉冲（1 → 0），驱动一次扫光。
+    private var dashImpulse: Double = 0
+    private var previousDashBoost: Double = 0
     /// 本次骑行最高速（km/h），用于骑行记录。
     private var maxSpeedThisTrip: Double = 0
     /// 累计总里程（km），跨启动持久化。
@@ -2223,6 +2226,8 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         maxSpeedThisTrip = 0
         dashBoost = 0
         dashBoostPhase = 0
+        dashImpulse = 0
+        previousDashBoost = 0
         lastPushedSpeed = -1
         lastPushedBoost = -1
         smoothedAccel = 0
@@ -2289,12 +2294,18 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
             boostTarget = min(1, (smoothedAccel - 3.5) / 5.0)
         }
         if boostTarget > dashBoost {
-            dashBoost += (boostTarget - dashBoost) * 0.35
+            dashBoost += (boostTarget - dashBoost) * 0.55
         } else {
-            dashBoost *= 0.955
+            dashBoost *= 0.94
             if dashBoost < 0.015 { dashBoost = 0 }
         }
         dashBoostPhase += dt
+
+        // 加速上升沿 → 一次扫光脉冲，随后 1.2 秒左右衰减干净，不循环
+        if dashBoost - previousDashBoost > 0.08 { dashImpulse = 1 }
+        previousDashBoost = dashBoost
+        dashImpulse *= 0.90
+        if dashImpulse < 0.02 { dashImpulse = 0 }
 
         if displaySpeed > maxSpeedThisTrip { maxSpeedThisTrip = displaySpeed }
 
@@ -2314,6 +2325,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         telemetry.avgSpeed = elapsed > 5 ? dashboardDistance / elapsed * 3.6 : 0
         telemetry.boost = dashBoost
         telemetry.boostPhase = dashBoostPhase
+        telemetry.boostImpulse = dashImpulse
         telemetry.gpsStatus = telemetryFresh ? "BLE 实车" : gpsStatusText
         telemetry.totalOdo = lifetimeOdoKm + dashboardDistance / 1000
         guard let plan = liveDisplay else { return }
