@@ -502,9 +502,11 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private var dashboardTimer: DispatchSourceTimer?
     private var gpsStatusText = ""
     private let overlaySwitch = UISwitch()
+    private let overlayWindowSlider = UISlider()
     private let overlayScaleSlider = UISlider()
     private let overlayXSlider = UISlider()
     private let overlayYSlider = UISlider()
+    private let overlayWindowValue = UILabel()
     private let overlayScaleValue = UILabel()
     private let overlayXValue = UILabel()
     private let overlayYValue = UILabel()
@@ -530,6 +532,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     private static let autoConnectKey = "autoConnectOnLaunch"
     private enum OverlayDefaultsKey {
         static let enabled = "dashOverlayEnabled"
+        static let windowScale = "dashOverlayWindowScale"
         static let scale = "dashOverlayScale"
         static let offsetX = "dashOverlayOffsetX"
         static let offsetY = "dashOverlayOffsetY"
@@ -2328,6 +2331,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         telemetry.boostImpulse = dashImpulse
         telemetry.gpsStatus = telemetryFresh ? "BLE 实车" : gpsStatusText
         telemetry.totalOdo = lifetimeOdoKm + dashboardDistance / 1000
+        DashboardOverlayRenderer.windowScale = CGFloat(overlayWindowSlider.value)
         guard let plan = liveDisplay else { return }
         guard let image = DashboardOverlayRenderer.render(
             size: CGSize(width: plan.width, height: plan.height), telemetry: telemetry) else { return }
@@ -2366,12 +2370,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         card.addArrangedSubview(header)
 
         let hint = UILabel()
-        hint.text = CWL("罩盖在 CarPlay 上，中间镂空（羽化边缘）露出地图；下面三个滑块可把 CarPlay 画面挪进镂空位置。")
+        hint.text = CWL("罩盖在 CarPlay 上，中间镂空（羽化边缘）露出地图。「镂空大小」调整中间那块窗口，下面三个滑块把 CarPlay 画面挪进镂空位置。")
         hint.font = .preferredFont(forTextStyle: .caption1)
         hint.textColor = .secondaryLabel
         hint.numberOfLines = 0
         card.addArrangedSubview(hint)
 
+        overlayWindowSlider.minimumValue = 0.55
+        overlayWindowSlider.maximumValue = 1.6
+        overlayWindowSlider.value = defaults.object(forKey: OverlayDefaultsKey.windowScale) as? Float ?? 1.0
+        DashboardOverlayRenderer.windowScale = CGFloat(overlayWindowSlider.value)
         overlayScaleSlider.minimumValue = 0.6
         overlayScaleSlider.maximumValue = 1.8
         overlayScaleSlider.value = defaults.object(forKey: OverlayDefaultsKey.scale) as? Float ?? 1.0
@@ -2383,6 +2391,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         overlayYSlider.value = defaults.object(forKey: OverlayDefaultsKey.offsetY) as? Float ?? 0
 
         for (label, slider, valueLabel) in [
+            (CWL("镂空大小"), overlayWindowSlider, overlayWindowValue),
             (CWL("画面缩放"), overlayScaleSlider, overlayScaleValue),
             (CWL("左右位置"), overlayXSlider, overlayXValue),
             (CWL("上下位置"), overlayYSlider, overlayYValue)
@@ -2408,6 +2417,7 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     }
 
     private func refreshOverlayValueLabels() {
+        overlayWindowValue.text = String(format: "%.2fx", overlayWindowSlider.value)
         overlayScaleValue.text = String(format: "%.2fx", overlayScaleSlider.value)
         overlayXValue.text = String(format: "%+.0f", overlayXSlider.value)
         overlayYValue.text = String(format: "%+.0f", overlayYSlider.value)
@@ -2425,10 +2435,14 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
 
     @objc private func overlayAdjusted() {
         let defaults = UserDefaults.standard
+        defaults.set(overlayWindowSlider.value, forKey: OverlayDefaultsKey.windowScale)
         defaults.set(overlayScaleSlider.value, forKey: OverlayDefaultsKey.scale)
         defaults.set(overlayXSlider.value, forKey: OverlayDefaultsKey.offsetX)
         defaults.set(overlayYSlider.value, forKey: OverlayDefaultsKey.offsetY)
+        DashboardOverlayRenderer.windowScale = CGFloat(overlayWindowSlider.value)
         refreshOverlayValueLabels()
+        // 镂空尺寸变了要立刻重画一帧，否则要等下一个刷新周期
+        pushDashboardOverlay()
         applyVideoAdjustment()
     }
 
