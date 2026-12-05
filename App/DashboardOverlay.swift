@@ -69,6 +69,10 @@ enum DashboardOverlayRenderer {
     /// 车速表（直径 300，比上一版 172 放大约 1.8 倍）。
     static let dialCenter = CGPoint(x: 166, y: 240)
     static let dialRadius: CGFloat = 150
+    /// 仪表整体缩放：以表心为轴，左边缘固定（放大向右长，不会撞左边界）。
+    static var dialScale: CGFloat = 1.0 {
+        didSet { if dialScale != oldValue { cachedMask = nil } }
+    }
 
     private static let boostPurple = (r: 0.694, g: 0.294, b: 1.0)
 
@@ -98,7 +102,7 @@ enum DashboardOverlayRenderer {
         drawTopCorners(context, t: t)
 
         // 3) 车速表（完整绘制，后面用蒙版统一抠窗口）
-        drawSpeedDial(context, t: t)
+        drawSpeedDialScaled(context, t: t)
 
         // 4) 用高斯模糊蒙版挖出羽化窗口
         guard let base = context.makeImage() else { return nil }
@@ -153,10 +157,13 @@ enum DashboardOverlayRenderer {
             var protectCI = CIImage.empty()
             if let pc = protectCtx {
                 pc.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-                let dialRect = CGRect(x: (dialCenter.x - dialRadius - 12) * s,
-                                      y: (designHeight - dialCenter.y - dialRadius - 12) * s,
-                                      width: (dialRadius + 12) * 2 * s,
-                                      height: (dialRadius + 12) * 2 * s)
+                // 保护圆跟随仪表缩放（左边缘固定，同 drawSpeedDialScaled）
+                let outer = (dialRadius + 12) * dialScale
+                let centerX = dialCenter.x + (dialRadius + 12) * (dialScale - 1)
+                let dialRect = CGRect(x: (centerX - outer) * s,
+                                      y: (designHeight - dialCenter.y - outer) * s,
+                                      width: outer * 2 * s,
+                                      height: outer * 2 * s)
                 pc.fillEllipse(in: dialRect)
                 if let pcg = pc.makeImage() { protectCI = CIImage(cgImage: pcg) }
             }
@@ -181,6 +188,19 @@ enum DashboardOverlayRenderer {
 
     // MARK: - 车速表
 
+    /// 按 dialScale 以表心为轴缩放整个仪表，并把左边缘钉在原位，放大时向右生长。
+    private static func drawSpeedDialScaled(_ ctx: CGContext, t: DashboardTelemetry) {
+        guard abs(dialScale - 1) > 0.001 else { drawSpeedDial(ctx, t: t); return }
+        let c = flipPoint(dialCenter)
+        ctx.saveGState()
+        ctx.translateBy(x: (dialRadius + 12) * (dialScale - 1), y: 0)
+        ctx.translateBy(x: c.x, y: c.y)
+        ctx.scaleBy(x: dialScale, y: dialScale)
+        ctx.translateBy(x: -c.x, y: -c.y)
+        drawSpeedDial(ctx, t: t)
+        ctx.restoreGState()
+    }
+
     private static func drawSpeedDial(_ ctx: CGContext, t: DashboardTelemetry) {
         let center = dialCenter
         let radius = dialRadius
@@ -192,9 +212,11 @@ enum DashboardOverlayRenderer {
                                        width: (radius + 12) * 2, height: (radius + 12) * 2)))
         ctx.clip()
         if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: bgColors, locations: [0, 1]) {
+            // 渐变必须盖满整个裁剪圆（radius + 12），否则圆顶/圆底会留一条罩底色的暗带，
+            // 看起来像「圆顶缺了一块」。
             ctx.drawLinearGradient(g,
-                                   start: flipPoint(CGPoint(x: center.x, y: center.y - radius)),
-                                   end: flipPoint(CGPoint(x: center.x, y: center.y + radius)), options: [])
+                                   start: flipPoint(CGPoint(x: center.x, y: center.y - radius - 12)),
+                                   end: flipPoint(CGPoint(x: center.x, y: center.y + radius + 12)), options: [])
         }
         ctx.restoreGState()
 
