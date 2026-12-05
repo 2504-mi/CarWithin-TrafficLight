@@ -47,18 +47,21 @@ enum DashboardOverlayRenderer {
     static let topStatusBar = CGRect(x: 0, y: 0, width: 848, height: 48)
     static let topRightFloatingBox = CGRect(x: 616, y: 48, width: 228, height: 220)
 
-    /// 中间镂空窗口：以屏幕中心为基准等比缩放，由设置页滑块控制大小。
+    /// 中间镂空窗口：以屏幕中心为基准，宽高分别缩放（设置页两个滑块）。
     static let windowBaseSize = CGSize(width: 291, height: 290)
-    static var windowScale: CGFloat = 1.0 {
-        didSet {
-            if windowScale != oldValue { cachedMask = nil }
-        }
+    static var windowWidthScale: CGFloat = 1.0 {
+        didSet { if windowWidthScale != oldValue { cachedMask = nil } }
+    }
+    static var windowHeightScale: CGFloat = 1.0 {
+        didSet { if windowHeightScale != oldValue { cachedMask = nil } }
     }
     static var window: CGRect {
-        let w = windowBaseSize.width * windowScale
-        let h = windowBaseSize.height * windowScale
+        let w = windowBaseSize.width * windowWidthScale
+        let h = windowBaseSize.height * windowHeightScale
         return CGRect(x: (designWidth - w) / 2, y: (designHeight - h) / 2, width: w, height: h)
     }
+    /// 圆角与羽化跟随较小的一边，避免拉成扁窗口时圆角失真。
+    private static var windowMinScale: CGFloat { min(windowWidthScale, windowHeightScale) }
     static let feather: CGFloat = 34
     /// BMS 条：底部通栏（放大）。
     static let bmsBar = CGRect(x: 16, y: 408, width: 816, height: 60)
@@ -137,7 +140,7 @@ enum DashboardOverlayRenderer {
                               width: window.width * s,
                               height: window.height * s)
             maskCtx.setFillColor(CGColor(gray: 0, alpha: 1))
-            let corner = 30 * windowScale
+            let corner = 30 * windowMinScale
             maskCtx.addPath(CGPath(roundedRect: rect, cornerWidth: corner * s, cornerHeight: corner * s, transform: nil))
             maskCtx.fillPath()
 
@@ -161,7 +164,7 @@ enum DashboardOverlayRenderer {
             // clampedToExtent 防止模糊在画面边界按透明取样，否则整屏四周会多出一圈羽化
             let blurred = CIImage(cgImage: maskCG)
                 .clampedToExtent()
-                .applyingGaussianBlur(sigma: feather * sqrt(windowScale) * s * 0.55)
+                .applyingGaussianBlur(sigma: feather * sqrt(windowMinScale) * s * 0.55)
                 .cropped(to: extent)
             combinedMask = protectCI.composited(over: blurred).cropped(to: extent)
             cachedMask = combinedMask
