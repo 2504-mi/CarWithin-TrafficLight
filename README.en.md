@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.md)
 
-[![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#download-and-install) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#quick-start) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.0.10)
+[![Platform: iOS 16.0+](https://img.shields.io/badge/iOS-16.0%2B-blue)](#download-and-install) [![Status: released](https://img.shields.io/badge/status-released-brightgreen)](#quick-start) [![Release](https://img.shields.io/github/v/release/xmz28/CarWithin?label=release)](https://github.com/xmz28/CarWithin/releases/tag/v1.0.11)
 
 CarWithin runs CarPlay on the same iPhone that generates its interface. Use CarPlay directly on your iPhone for navigation and music, or send the display to a head unit, tablet, computer, or another phone on the local network. A receiving browser can send touch input back to CarPlay.
 
@@ -10,17 +10,30 @@ CarWithin runs CarPlay on the same iPhone that generates its interface. Use CarP
 
 ## Download and install
 
+**Official CarWithin downloads:** Get the app from this repository’s GitHub Releases. The release assets contain the APK, IPA, and matching source archives.
+
 ### iPhone / iPad
 
-- [Download from GitHub Releases](https://github.com/xmz28/CarWithin/releases/tag/v1.0.10). The current version is **1.0.10 (build 22)**.
-- Download `CarWithin-1.0.10-unsigned.ipa` and sign and install it with an IPA sideloading tool using your own signing setup. Follow any iOS prompts for developer trust or Developer Mode.
-- The minimum installation target is iOS/iPadOS 16.0 on arm64; iOS 15 is not supported. Same-device CarPlay, audio, and background behavior still need testing on iOS 16.x hardware. CarWithin uses private iOS interfaces. Compatibility depends on the device, OS version, and signing setup, and OS updates can affect it.
+[Download iOS 1.0.11 (build 23)](https://github.com/xmz28/CarWithin/releases/tag/v1.0.11)
+
+- Under Assets, download `CarWithin-1.0.11-unsigned.ipa`, then sign and install it with your usual sideloading tool. To update an existing installation, reuse the same bundle ID and a compatible signing configuration.
+- Requires iOS/iPadOS 16.0 or later on arm64. On-device CarPlay, audio, and background behavior are not fully tested on iOS 16.x. CarWithin uses private iOS interfaces, so compatibility may need to be rechecked after an OS update.
 
 ### Android
 
-[Download the Android 1.0.9 APK](https://github.com/xmz28/CarWithin/releases/download/v1.0.9/CarWithin-Android-1.0.9.apk) · [Android release notes](https://github.com/xmz28/CarWithin/releases/tag/v1.0.9) · [Setup and supported dashboards](android/README.en.md)
+[Download Android 1.0.10 APK](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.10/CarWithin-Android-1.0.10.apk) · [Release notes](https://github.com/xmz28/CarWithin/releases/tag/android-v1.0.10) · [Matching source](https://github.com/xmz28/CarWithin/releases/download/android-v1.0.10/CarWithin-Android-1.0.10-source.zip) · [Setup and dashboard compatibility](android/README.en.md)
 
-The Android app requires Android 8.0 or newer and a compatible system CarLife component for same-phone CarLife. Version 1.0.7 (build 3) adds Ninebot 4.3-inch BLE pairing, automatic navigation startup, and per-dashboard display margins. Pairing, wake-up, and projection were verified on a Redmi K30 5G and one Ninebot 4.3-inch dashboard. [Android 1.0.7 source](https://github.com/xmz28/CarWithin/tree/android-v1.0.7/android)
+- Requires Android 8.0 or later. Running CarLife on the same phone requires a compatible CarLife component.
+- If you already have the public build installed, go to Settings → About → Check for updates.
+
+## What’s new in iOS 1.0.11
+
+- Added experimental presets for TAILG 7-inch, Zontes 150D, and ZEEHO AE3 / AE3i 5-inch dashboards.
+- Corrected the initial canvas for ZEEHO AE5i Pro and the generic 2024 Benelli 552X preset.
+- Improved reconnects for Ninebot 5- and 7-inch dashboards, handling of Shouqu connection loss, and auto-start after CFMoto and ZEEHO 6.2-inch recovery timeouts.
+- Live Activities are off by default on new installations. Existing preferences are retained.
+
+See [source builds and MFi identity](SOURCE-BUILD.md#ios) for development.
 
 ## What’s new in iOS 1.0.10
 
@@ -256,13 +269,27 @@ CarWithin is based on tds-car-kit. The combined distribution is licensed under A
 
 CarWithin started as a small side project. Thank you to everyone who shared their experience and helped me spot device compatibility and display issues. If CarWithin has been useful to you, you're welcome to buy me a coffee to support ongoing development, testing, and maintenance.
 
-| Alipay QR code | WeChat appreciation code |
-| :---: | :---: |
-| <img src="docs/support/alipay.png" alt="Alipay QR code" width="156"> | <img src="docs/support/wechat.png" alt="WeChat appreciation code" width="156"> |
-| [Open the Alipay link](https://qr.alipay.com/fkx16608y1puemmltuocze0) | [View the full-size WeChat code](docs/support/wechat.png) |
+| Alipay QR code | WeChat appreciation code | Douyin QR code |
+| :---: | :---: | :---: |
+| <img src="docs/support/alipay.png" alt="Alipay QR code" width="200"> | <img src="docs/support/wechat.png" alt="WeChat appreciation code" width="200"> | <img src="docs/support/douyin.png" alt="Douyin QR code" width="200"> |
+| [Open the Alipay link](https://qr.alipay.com/fkx16608y1puemmltuocze0) | [View the full-size WeChat code](docs/support/wechat.png) | [Follow on Douyin](https://v.douyin.com/x64M2NbYj0A/) |
 
 Contributions are entirely optional. Downloads, features, and updates are available to everyone. Starring the project, sharing it, and reporting issues are also ways to help.
 
 [Follow the author on Douyin](https://v.douyin.com/x64M2NbYj0A/)
 
 Copyright © 2026 xmz28
+
+---
+
+## Star History
+
+Thank you to everyone who has starred CarWithin!
+
+<a href="https://www.star-history.com/?repos=xmz28%2FCarWithin&amp;type=date&amp;legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=xmz28/CarWithin&amp;type=Date&amp;theme=dark&amp;legend=top-left">
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=xmz28/CarWithin&amp;type=Date&amp;legend=top-left">
+    <img alt="CarWithin Star History Chart" src="https://api.star-history.com/svg?repos=xmz28/CarWithin&amp;type=Date&amp;legend=top-left" width="100%">
+  </picture>
+</a>

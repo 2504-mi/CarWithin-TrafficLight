@@ -28,6 +28,9 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     @Published private(set) var garage: NinebotVehicleSelection
     @Published private(set) var readyForButtonPress = false
     @Published private(set) var debugLogs: [String] = []
+    @Published var logsBluetoothFrames: Bool {
+        didSet { defaults.set(logsBluetoothFrames, forKey: Self.frameLoggingKey) }
+    }
     @Published private(set) var staleKeyVehicleID: UUID?
     @Published private(set) var staleKeyVehicleName: String?
 
@@ -59,6 +62,12 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private static let writeID = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let notifyID = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")
     private static let garageKey = "ninebot.vehicle.selection"
+    private static let frameLoggingKey = "ninebot.diagnostics.logFrames"
+    private static let logTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
 
     private var central: CBCentralManager!
     private let defaults: UserDefaults
@@ -139,6 +148,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
 
     init(defaults: UserDefaults = .standard, profileSuffix: String = "") {
         self.defaults = defaults
+        logsBluetoothFrames = defaults.bool(forKey: Self.frameLoggingKey)
         self.profileSuffix = profileSuffix
         profileGarageKey = Self.garageKey + profileSuffix
         keyStore = NinebotVehicleKeyStore(profileSuffix: profileSuffix)
@@ -156,9 +166,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     }
 
     private func logBLE(_ message: String) {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
-        let line = "\(formatter.string(from: Date())) \(message)"
+        let line = "\(Self.logTimeFormatter.string(from: Date())) \(message)"
         debugLogs.append(line)
         if debugLogs.count > 80 { debugLogs.removeFirst(debugLogs.count - 80) }
         onLog?("九号 BLE：\(message)")
@@ -474,7 +482,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
     private func handle(_ frame: VehicleBLEFrame) {
         // 只读遥测每 250ms 一帧，不写日志也不刷 UI，否则会把真正的会话日志冲掉。
         let isTelemetry = frame.command == 0x01 && frame.src == 0x01
-        if !isTelemetry {
+        if logsBluetoothFrames, !isTelemetry {
             let dataDetail = frame.command == 0x71 && !frame.payload.isEmpty
                 ? " data=" + frame.payload.map { String(format: "%02X", Int($0)) }.joined()
                 : ""
@@ -707,7 +715,7 @@ final class NinebotVehicleConnection: NSObject, ObservableObject {
         }
         let plain = try frame.encode()
         let wire = try crypto.encrypt(plain)
-        if command != 0x01 {
+        if logsBluetoothFrames, command != 0x01 {
             logBLE("TX dst=0x\(String(format: "%02X", Int(destination))) cmd=0x\(String(format: "%02X", Int(command))) idx=0x\(String(format: "%02X", Int(index))) payloadLen=\(payload.count) wireLen=\(wire.count) canWriteNR=\(peripheral.canSendWriteWithoutResponse)")
         }
         guard outgoing.count < 16, queuedBytes + wire.count <= 4096 else {

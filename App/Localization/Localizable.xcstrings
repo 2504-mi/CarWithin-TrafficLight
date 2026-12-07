@@ -1393,6 +1393,40 @@
         }
       }
     },
+    "记录每个蓝牙数据帧": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Log each Bluetooth frame"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记录每个蓝牙数据帧"
+          }
+        }
+      }
+    },
+    "连接状态和错误始终会记录。排查蓝牙问题时可开启逐帧日志。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection events and errors are always logged. Turn on frame logging to troubleshoot Bluetooth."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接状态和错误始终会记录。排查蓝牙问题时可开启逐帧日志。"
+          }
+        }
+      }
+    },
     "九号蓝牙诊断日志": {
       "extractionState": "manual",
       "localizations": {
@@ -8519,6 +8553,26 @@
         }
       }
     },
+    "升仕 150D" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zontes 150D"
+          }
+        }
+      }
+    },
+    "加入升仕 150D 仪表 Wi-Fi，结束原厂投屏，打开互联页后启动 CarPlay。此实验档仍待实车确认出画。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Join the Zontes 150D dashboard Wi-Fi, stop the manufacturer’s projection, open the dashboard connection page, and start CarPlay. This experimental preset still needs an on-vehicle display test."
+          }
+        }
+      }
+    },
     "升仕 368E" : {
       "localizations" : {
         "en" : {
@@ -9253,6 +9307,159 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "台铃"
+          }
+        }
+      }
+    },
+    "台铃 7 寸" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAILG 7-inch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "台铃 7 寸"
+          }
+        }
+      }
+    },
+    "台铃 7 寸监听失败" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not listen for the TAILG 7-inch instrument"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "台铃 7 寸监听失败"
+          }
+        }
+      }
+    },
+    "等待台铃 7 寸仪表回连" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for the TAILG 7-inch instrument to connect"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待台铃 7 寸仪表回连"
+          }
+        }
+      }
+    },
+    "台铃 7 寸视频连接已断开，等待回连" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAILG 7-inch video disconnected. Waiting to reconnect."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "台铃 7 寸视频连接已断开，等待回连"
+          }
+        }
+      }
+    },
+    "台铃 7 寸已回连，等待 CarPlay 画面" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TAILG 7-inch connected. Waiting for CarPlay video."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "台铃 7 寸已回连，等待 CarPlay 画面"
+          }
+        }
+      }
+    },
+    "已向台铃 7 寸发送 CarPlay 画面" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CarPlay video sent to the TAILG 7-inch instrument"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已向台铃 7 寸发送 CarPlay 画面"
+          }
+        }
+      }
+    },
+    "等待启动 CarPlay" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for CarPlay to start"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待启动 CarPlay"
+          }
+        }
+      }
+    },
+    "iPhone 加入仪表 Wi-Fi，启动 CarPlay，再从仪表手动进入投屏页面。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Join the instrument Wi-Fi on iPhone, start CarPlay, then open projection on the instrument."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone 加入仪表 Wi-Fi，启动 CarPlay，再从仪表手动进入投屏页面。"
+          }
+        }
+      }
+    },
+    "先加入仪表 Wi-Fi，启动 CarPlay，再从仪表手动进入投屏页面。留空时尝试当前网段的 .1；需要时填写仪表实际地址。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Join the instrument Wi-Fi, start CarPlay, then open projection on the instrument. Leave the address blank to try .1 on the current subnet, or enter the instrument address."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先加入仪表 Wi-Fi，启动 CarPlay，再从仪表手动进入投屏页面。留空时尝试当前网段的 .1；需要时填写仪表实际地址。"
           }
         }
       }
@@ -21858,6 +22065,66 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "调整板型"
+          }
+        }
+      }
+    },
+    "24款552x" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2024 552X"
+          }
+        }
+      }
+    },
+    "24款552x 测试2" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2024 552X Test 2"
+          }
+        }
+      }
+    },
+    "25款552x" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2025 552X"
+          }
+        }
+      }
+    },
+    "26款552x" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2026 552X"
+          }
+        }
+      }
+    },
+    "552X 24 款通用 PXC 配置，初始画布为 800×480，实际输出尺寸由仪表协商。若无法出画，请选择「24款552x 测试2」。先加入仪表 Wi-Fi 并打开互联页面，再启动 CarPlay。" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Generic 2024 552X PXC preset, with an initial 800×480 canvas. The dashboard negotiates the actual size. If video is unavailable, try 2024 552X Test 2. Join the dashboard Wi-Fi and open its connection page before starting CarPlay."
+          }
+        }
+      }
+    },
+    "552X EasyConn legacy 配置。先加入仪表 Wi-Fi，退出原厂互联 App 并打开仪表互联页面；默认仪表地址为 192.168.0.1，可按实际网络修改。等待 iPhone 首帧后再连接仪表，画面尺寸以仪表协商为准。此上游移植版本仍待实车复测。" : {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "552X EasyConn legacy preset. Join the dashboard Wi-Fi, close the manufacturer app and open the dashboard connection page. The default dashboard address is 192.168.0.1 and can be edited. The dashboard connects after the first decoded iPhone frame; it negotiates the canvas. This upstream port still requires vehicle retesting."
           }
         }
       }
