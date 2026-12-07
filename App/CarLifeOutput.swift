@@ -49,6 +49,7 @@ final class CarLifeOutput {
             self.targetAddress = targetAddress.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
             self.videoWidth = width; self.videoHeight = height; self.maxFPS = max(1, min(60, fps))
             let run = self.generation
+            self.logLocalInterfaces()
             self.listenForDiscoveryQueries()
             for (index, port) in Self.ports.enumerated() { self.listen(port: port, channel: index + 1, run: run) }
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
@@ -193,6 +194,36 @@ final class CarLifeOutput {
     }
 
     // MARK: Discovery
+
+    /// 启动时打印本机所有 IPv4 接口，方便判断「USB 共享网络」是否已建立：
+    /// 有线 CarLife 车机通常只在通过 USB 拿到 172.20.10.x 这类地址后才会扫描手机。
+    private func logLocalInterfaces() {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0, let head = first else { return }
+        defer { freeifaddrs(head) }
+        var list: [String] = []
+        var cursor = head
+        while true {
+            let flags = Int32(cursor.pointee.ifa_flags)
+            if let address = cursor.pointee.ifa_addr, address.pointee.sa_family == UInt8(AF_INET),
+               flags & IFF_UP != 0, flags & IFF_LOOPBACK == 0 {
+                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(address, socklen_t(address.pointee.sa_len),
+                               &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                    list.append("\(String(cString: cursor.pointee.ifa_name))="
+                                + String(cString: host))
+                }
+            }
+            guard let next = cursor.pointee.ifa_next else { break }
+            cursor = next
+        }
+        log("CarLife 本机接口：\(list.isEmpty ? "无" : list.joined(separator: " "))")
+        if list.contains(where: { $0.contains("172.20.10.") }) {
+            log("检测到 USB 共享网络（172.20.10.x），有线 CarLife 车机可从该地址连入")
+        } else {
+            log("未检测到 USB 共享网络；有线 CarLife 需要 iPhone 打开「个人热点」并用数据线连车机")
+        }
+    }
 
     /// One byte to UDP 7999 makes a listening head unit connect back. Broadcast needs the multicast
     /// entitlement on iOS, which a development build may lack, so the local subnet is also swept by
