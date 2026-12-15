@@ -11,12 +11,14 @@ final class EasyConnLegacyBridge: VideoFrameSource, @unchecked Sendable {
     private let targetIP: String
     private let port: UInt16
     private let phone: TailingPhoneInfo
+    private let captureSize: (width: Int, height: Int)?
     private let log: (String) -> Void
     private var link: EasyConnLink?
     private var eventTask: Task<Void, Never>?
     private var subscription: UUID?
     private var closed = false
     private var failure: Error?
+    private let profile: BikeProfileID
     private var canvas: VideoCanvas?
     private var started = false
     private var requests = 0
@@ -24,16 +26,23 @@ final class EasyConnLegacyBridge: VideoFrameSource, @unchecked Sendable {
     private var sent = 0
     private var stateText = "未启动"
 
-    init(localIP: String, targetIP: String, port: UInt16, phone: TailingPhoneInfo,
+    init(localIP: String, targetIP: String, port: UInt16, phone: TailingPhoneInfo, profile: BikeProfileID = .legacy,
+         captureSize: (width: Int, height: Int)? = nil,
          log: @escaping (String) -> Void) {
         self.localIP = localIP; self.targetIP = targetIP; self.port = port
-        self.phone = phone; self.log = log
+        self.phone = phone; self.profile = profile; self.log = log
+        self.captureSize = captureSize
     }
 
     var mediaSize: PxcConnection.MediaSize {
         condition.lock(); defer { condition.unlock() }
         let size = canvas ?? .defaultLandscape
         return .init(width: size.width, height: size.height, fps: 30)
+    }
+
+    var hasWrittenVideo: Bool {
+        condition.lock(); defer { condition.unlock() }
+        return sent > 0
     }
 
     var diagnosticState: String {
@@ -57,7 +66,18 @@ final class EasyConnLegacyBridge: VideoFrameSource, @unchecked Sendable {
             EncoderParameters(bitrate: 6_000_000, frameRate: 30, keyframeIntervalSeconds: 1,
                               forceBaseline: true, repeatLastFrameAfter: 0.35)
         }
-        let config = LinkConfiguration(profileOverride: .legacy,
+        let initialCanvas = captureSize.map { size in
+            VideoCanvas(width: size.width, height: size.height)
+        }
+        if let captureSize {
+            options.captureCanvas = { requested in
+                var canvas = requested
+                canvas.width = captureSize.width
+                canvas.height = captureSize.height
+                return canvas
+            }
+        }
+        let config = LinkConfiguration(profileOverride: profile, learnedCanvas: initialCanvas,
             phone: PhoneIdentity(phoneUUID: UUID().uuidString.lowercased(), phoneBrand: "Apple", phoneModel: phone.model,
                                  phoneOsVersion: "35", bluetoothName: "CarWithin"),
             localHost: localIP, dashHost: targetIP, maxReconnectAttempts: 0, framePullTimeout: 3)
@@ -76,7 +96,7 @@ final class EasyConnLegacyBridge: VideoFrameSource, @unchecked Sendable {
                 self?.handle(event)
             }
         }
-        log("[EasyConn legacy] 启动：本机=\(localIP)，仪表=\(targetIP):\(port)，控制/媒体=OpenCfMoto，profile=legacy，6Mbps/30FPS/Baseline3.1")
+        log("[EasyConn legacy] 启动：本机=\(localIP)，仪表=\(targetIP):\(port)，控制/媒体=OpenCfMoto，profile=\(profile.rawValue)，6Mbps/30FPS/Baseline3.1")
         engine.start()
         let deadline = Date().addingTimeInterval(30)
         while !closed && failure == nil && (canvas == nil || !started) {

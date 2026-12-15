@@ -21,6 +21,7 @@ final class InstrumentVideoCanvas {
     private var scaledOverlaySourceID: ObjectIdentifier?
     private var scaledOverlaySize = (0, 0)
     private var cachedJPEG: Data?
+    private var cachedQuality: Double?
     private var cachedBounds: CGRect?
 
     func setBMSOverlay(_ image: CGImage?, configuration: ANTBMSCardConfiguration) {
@@ -61,6 +62,11 @@ final class InstrumentVideoCanvas {
         bmsOverlay = nil
         trafficOverlay = nil
         dashboardOverlay = nil
+        discardRenderCaches()
+    }
+
+    /// Keep the source overlay and layout so a still map can be recomposed.
+    func discardRenderCaches() {
         scaledOverlay = nil
         scaledOverlaySourceID = nil
         scaledOverlaySize = (0, 0)
@@ -79,17 +85,41 @@ final class InstrumentVideoCanvas {
         return created
     }
 
-    func jpeg(_ image: CVPixelBuffer, in bounds: CGRect, refresh: Bool) -> Data? {
-        if refresh || cachedJPEG == nil || cachedBounds != bounds {
+    func jpeg(_ image: CVPixelBuffer, in bounds: CGRect, refresh: Bool, quality: Double = 0.8) -> Data? {
+        if refresh || cachedJPEG == nil || cachedBounds != bounds || cachedQuality != quality {
+            cachedQuality = quality
             let context = ensureCompositor()
             cachedJPEG = autoreleasepool {
                 context.jpegRepresentation(of: fittedCanvas(image, in: bounds),
                     colorSpace: colorSpace,
-                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.8])
+                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality])
             }
             cachedBounds = bounds
         }
         return cachedJPEG
+    }
+
+    func boundedJPEG(_ image: CVPixelBuffer, in bounds: CGRect, refresh: Bool,
+                     byteLimit: Int, qualities: [CGFloat]) -> Data? {
+        if !refresh, let cachedJPEG, cachedBounds == bounds, cachedJPEG.count <= byteLimit {
+            return cachedJPEG
+        }
+        cachedJPEG = nil
+        cachedQuality = nil
+        cachedBounds = bounds
+        let context = ensureCompositor()
+        return autoreleasepool {
+            let canvas = fittedCanvas(image, in: bounds)
+            for quality in qualities {
+                if let data = context.jpegRepresentation(of: canvas, colorSpace: colorSpace,
+                    options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality]),
+                   !data.isEmpty, data.count <= byteLimit {
+                    cachedJPEG = data
+                    return data
+                }
+            }
+            return nil
+        }
     }
 
     private enum CanvasError: LocalizedError {

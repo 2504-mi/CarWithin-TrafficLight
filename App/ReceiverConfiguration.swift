@@ -16,6 +16,8 @@ struct ReceiverConfiguration {
     var wifiChannel: UInt8 = 36
     var audioEnabled = true
     var browserAudio = false
+    var externalMapEnabled = false
+    var usesLocalIOS16Compatibility = false
     var airPlayStreamID: UUID?
     var rightHandDrive = false
     var videoOutputPort: UInt16?
@@ -50,6 +52,7 @@ struct ReceiverConfiguration {
     /// 留空时自动取手机 IP 网段的 .1（如 192.168.21.1 / 192.168.43.1）。
     var eylinkAddress: String?
     var eylinkProfile: EylinkProfile?
+    var declaredProtocolOutput: VehiclePreset?
     var ninebotAddress: String?
     var ninebotMode: NinebotOutput.Mode = .fiveInch
     var tailingAddress: String?
@@ -57,6 +60,15 @@ struct ReceiverConfiguration {
     var zxmotoAddress: String?
     var zxmotoPort: UInt16 = 11111
     var tailingPhoneInfo: TailingPhoneInfo?
+    var carLinkHeadUnitAddress: String?
+
+    static func validCarLinkAddress(_ address: String) -> Bool {
+        var parsed = in_addr()
+        guard inet_pton(AF_INET, address, &parsed) == 1 else { return false }
+        let value = UInt32(bigEndian: parsed.s_addr)
+        let firstOctet = value >> 24
+        return firstOctet != 0 && firstOctet != 127 && firstOctet < 224
+    }
     var carLinkRelayAddress: String?
     static let carLinkRelayPort: UInt16 = 24890
     /// Physical width declared to the iPhone; larger values fit more (smaller) icons per page.
@@ -236,6 +248,12 @@ struct ReceiverConfiguration {
                   zxmotoPort > 0 else {
                 throw ConfigurationError(CWL("请输入 ZxMoto 仪表真实的 IPv4 地址和端口。"))
             }
+        }
+        if let declaredProtocolOutput, declaredProtocolOutput.address == address {
+            throw ConfigurationError(CWL("仪表地址不能与本机地址相同。"))
+        }
+        if let carLinkHeadUnitAddress, !Self.validCarLinkAddress(carLinkHeadUnitAddress) || carLinkHeadUnitAddress == address {
+            throw ConfigurationError(CWL("请输入 CarLink 车机的 IPv4 地址。"))
         }
         if let carLinkRelayAddress {
             var address = in_addr()
